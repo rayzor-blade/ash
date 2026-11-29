@@ -40,6 +40,11 @@ fn pin_libclang() {
     }
 }
 
+/// An Android target's headers are the NDK's.
+#[allow(dead_code)]
+#[path = "../../std/build_ndk.rs"]
+mod ndk;
+
 fn generate_hl_bindings(out_dir: &Path) {
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
     let wrapper = manifest_dir.join("../../std/wrapper.h");
@@ -54,10 +59,24 @@ fn generate_hl_bindings(out_dir: &Path) {
     // rules yields guaranteed E0080s that assert nothing about ash.
     let cross = env::var("HOST").unwrap_or_default() != env::var("TARGET").unwrap_or_default();
 
-    let bindings = bindgen::Builder::default()
+    let mut builder = bindgen::Builder::default()
         .header(wrapper.to_string_lossy().into_owned())
         .layout_tests(!cross)
-        .parse_callbacks(Box::new(bindgen::CargoCallbacks::new()))
+        .parse_callbacks(Box::new(bindgen::CargoCallbacks::new()));
+    // Unless the operator already told bindgen where the headers are.
+    let target = env::var("TARGET").unwrap_or_default();
+    let named = [
+        format!("BINDGEN_EXTRA_CLANG_ARGS_{target}"),
+        format!("BINDGEN_EXTRA_CLANG_ARGS_{}", target.replace('-', "_")),
+        "BINDGEN_EXTRA_CLANG_ARGS".to_string(),
+    ]
+    .iter()
+    .any(|name| env::var_os(name).is_some());
+    if target.contains("android") && !named {
+        builder = builder.clang_args(ndk::android_clang_args(&target));
+    }
+
+    let bindings = builder
         .generate()
         .expect("Unable to generate HL bindings");
 

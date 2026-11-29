@@ -1,11 +1,10 @@
 // One agent: a Worker that runs Haxe threads, one at a time.
 //
-// It is started before the program is, and idles until given work. That is
-// not a warm-up optimisation, it is the only order that works: creating a
-// Worker needs the creating agent to return to its event loop, and the agent
-// asking for a thread is inside a synchronous call into wasm that will not
-// return until the thread it is asking for has answered. Create on demand and
-// nothing ever loads. (Emscripten's PTHREAD_POOL_SIZE exists for this.)
+// Warmed ones are started before the program is, and idle until given work: the
+// agent asking for a thread is inside a synchronous call into wasm, so a Worker
+// it made then would never load. (Emscripten's PTHREAD_POOL_SIZE exists for
+// this.) The page, whose thread is idle, can still make one while the program
+// runs, and does for a thread no warmed agent is free for.
 //
 // A thread itself is a second instance of the module over the same memory.
 // Both arrive here already made: the module compiled once by the worker that

@@ -36,11 +36,11 @@ for (const [name, kind] of [["log", "out"], ["error", "err"]]) {
 // waits forever. Posting to a Worker that is already running has no such
 // problem, which is why they are warmed here and only messaged later.
 //
-// This is the same reason Emscripten sizes a pool up front, and it is the one
-// place a browser really does bound what "as many threads as you like" means:
-// the bound is how many agents the page warmed, not anything the runtime
-// asked for. The runtime asks for one agent per thread and takes what it gets
-// -- a thread with no agent free runs on the main scheduler.
+// This is the same reason Emscripten sizes a pool up front. The runtime asks
+// for one agent per thread. When every warmed one is busy, a page that says
+// `onDemand` makes another, which its own idle thread can do. Otherwise the
+// thread runs on the main scheduler, where one that blocks outside the
+// runtime's own waits never gives the program back.
 //
 // The page normally makes them and passes one end of a MessageChannel per
 // agent: some browsers (Chrome on Android) cannot start a Worker from inside a
@@ -131,18 +131,24 @@ async function warmAgents(count) {
 // argument the guest prepared -- and keeps only what it cannot delegate,
 // which is handing out the id.
 //
-// False when there is none free. The host takes that as an answer rather than
-// a failure and runs the thread on the scheduler, so a page that warmed fewer
-// agents than the program asks for still runs it.
+// With none free, the page is asked to start one. False when it cannot be: the
+// host takes that as an answer rather than a failure and runs the thread on
+// the scheduler.
+let onDemand = false;
 const spawn = (request) => {
   const worker = idle.pop();
-  if (!worker) {
-    post("meta", `thread ${request.tid}: no idle agent, running on the main scheduler`);
-    return false;
+  if (worker) {
+    post("meta", `thread ${request.tid}: handed to an agent (${idle.length} left idle)`);
+    worker.postMessage(request);
+    return true;
   }
-  post("meta", `thread ${request.tid}: handed to an agent (${idle.length} left idle)`);
-  worker.postMessage(request);
-  return true;
+  if (onDemand) {
+    self.postMessage({ kind: "spawn-thread", request });
+    post("meta", `thread ${request.tid}: the page starts an agent for it`);
+    return true;
+  }
+  post("meta", `thread ${request.tid}: no idle agent, running on the main scheduler`);
+  return false;
 };
 
 // Where a frame goes, and it is not here. HashLink runs in this worker, which
@@ -267,6 +273,7 @@ async function prepared(what, name, bytes, threads, ready, since, size) {
 self.onmessage = async (event) => {
   const { module, args, environ, display: wanted, agents: ports } = event.data;
   display = !!wanted;
+  onDemand = !!event.data.onDemand;
   try {
     // Every download starts before anything is awaited, so the host's own
     // module, the program and the libraries share the connection and the

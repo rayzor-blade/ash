@@ -259,6 +259,16 @@ mod tests {
     }
 
     #[test]
+    fn a_thread_with_no_free_agent_gets_one_from_the_page() {
+        // worker.js cannot make a Worker while the program runs; it asks the
+        // page, which says it will.
+        assert!(INDEX_HTML.contains("onDemand: true"));
+        assert!(WORKER_JS.contains("onDemand = !!event.data.onDemand;"));
+        assert!(WORKER_JS.contains("self.postMessage({ kind: \"spawn-thread\", request });"));
+        assert!(INDEX_HTML.contains("data.kind === \"spawn-thread\""));
+    }
+
+    #[test]
     fn an_agent_that_fails_ends_the_page_as_trapped() {
         // A shim gets `fail`, and one that does not start, or calls it, stops
         // the program, which may be waiting on a reply that will not come.

@@ -97,10 +97,14 @@ four threads this way in a page, one Worker each.
 | `wasm32-wasip1` + fibers | taking turns on one agent | suspends; the others run |
 | `wasm32-wasip1-threads` + fibers | in parallel, one agent each | suspends; the others run |
 
-A page needs cross-origin isolation (COOP/COEP) for shared memory, and its
-Workers must be created before the program starts, because a Worker created
-from inside a synchronous wasm call never loads. The number of Workers the
-page starts is the number of threads that run in parallel.
+A page needs cross-origin isolation (COOP/COEP) for shared memory. A Worker
+created from inside a synchronous wasm call never loads, so the page starts a
+pool of Workers before the program runs: one fewer than the number of cores. If
+a thread finds no free Worker in the pool, the page that `ash --build` writes
+creates one while the program runs. A custom page that does not offer this runs
+the thread on the main scheduler. A thread that blocks there outside the
+runtime, for example inside a native library, never returns control to the
+program. A thread that another thread starts still gets no Worker in a page.
 
 Design and measurements: [internals/wasm-fibers.md](../internals/wasm-fibers.md),
 [internals/wasm-threads.md](../internals/wasm-threads.md).

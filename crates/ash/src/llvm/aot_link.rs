@@ -199,6 +199,11 @@ fn target_setting(name: &str, triple: &str) -> Option<String> {
 }
 
 fn target_runtime_candidates(kind: Runtime, triple: &str, os: &str) -> Vec<PathBuf> {
+    target_candidates(runtime_file_names_for(kind, os), triple)
+}
+
+/// Where a target's library by one of `names` may be.
+fn target_candidates(names: Vec<&'static str>, triple: &str) -> Vec<PathBuf> {
     let mut roots = Vec::new();
     if let Some(dir) = std::env::var_os("ASH_RUNTIME_DIR") {
         roots.push(PathBuf::from(dir).join(triple));
@@ -213,12 +218,26 @@ fn target_runtime_candidates(kind: Runtime, triple: &str, os: &str) -> Vec<PathB
     roots.push(PathBuf::from("/usr/lib/ash").join(triple));
     roots
         .into_iter()
-        .flat_map(|r| {
-            runtime_file_names_for(kind, os)
-                .into_iter()
-                .map(move |n| r.join(n))
-        })
+        .flat_map(|r| names.clone().into_iter().map(move |n| r.join(n)))
         .collect()
+}
+
+/// The VM library an app library links, installed as a target's runtime is.
+pub(super) fn find_vm_library(triple: &str) -> Result<PathBuf> {
+    newest(target_candidates(vec!["libash_vm.a"], triple)).ok_or_else(|| {
+        anyhow!(
+            "no VM library for {triple}; install libash_vm.a in <ash-directory>/{triple}/ or \
+             ASH_RUNTIME_DIR/{triple}/, or use --runtime PATH. Build it with `cargo rustc \
+             --release -p ash_vm --target {triple} --crate-type staticlib`"
+        )
+    })
+}
+
+/// The C compiler for `triple`, with the arguments that select the target.
+/// `android_api` is as in [`link_executable`].
+pub(super) fn compiler(triple: &str, android_api: Option<u32>) -> Result<(String, Vec<String>)> {
+    let driver = driver_for(triple, target_os(triple)?, android_api)?;
+    Ok((driver.program, driver.args))
 }
 
 fn find_target_runtime(kind: Runtime, triple: &str, os: &str) -> Result<PathBuf> {
@@ -242,7 +261,7 @@ fn find_target_runtime(kind: Runtime, triple: &str, os: &str) -> Result<PathBuf>
     )
 }
 
-fn driver_for(triple: &str, os: &str) -> Result<Driver> {
+fn driver_for(triple: &str, os: &str, android_api: Option<u32>) -> Result<Driver> {
     let cross = cross_target(triple);
     let key = triple.replace('-', "_").to_ascii_uppercase();
     let rust_key = rust_runtime_triple(triple)
@@ -278,7 +297,7 @@ fn driver_for(triple: &str, os: &str) -> Result<Driver> {
     // A mobile target's compiler is found in the platform SDK, where the
     // platform's own tools put it; an explicit driver above still wins.
     if explicit.is_none() && super::mobile_sdk::os(triple).is_some() {
-        let found = super::mobile_sdk::driver(triple)?;
+        let found = super::mobile_sdk::driver(triple, android_api)?;
         return Ok(Driver {
             program: found.program,
             args: found.args,
@@ -998,6 +1017,8 @@ fn require_android_entry(library: &Path) -> Result<()> {
     Ok(())
 }
 
+/// `android_api` is the level an Android link is for when `ASH_ANDROID_API`
+/// names none.
 #[allow(clippy::too_many_arguments)]
 pub fn link_executable(
     objects: &[PathBuf],
@@ -1009,6 +1030,7 @@ pub fn link_executable(
     wasm_fibers: bool,
     quiet: bool,
     native_symbols: &[String],
+    android_api: Option<u32>,
 ) -> Result<()> {
     if objects.is_empty() {
         bail!("nothing to link");
@@ -1051,7 +1073,7 @@ pub fn link_executable(
             Err(e) => return Err(e),
         },
     };
-    let driver = driver_for(triple, os)?;
+    let driver = driver_for(triple, os, android_api)?;
 
     // On Windows an executable names the DLL it imports from, and that name
     // comes from the import library it was linked against. An HDLL's imports

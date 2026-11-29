@@ -80,6 +80,8 @@ const VERSION: &str = env!("ASH_BUILD_VERSION");
         .args(["emit_aot", "build"])
         .multiple(true)
 ))]
+// The options that link something: a compiled program, or a development app.
+#[command(group(ArgGroup::new("linked").args(["build", "dev"]).multiple(true)))]
 struct Cli {
     /// LLVM IR and codegen optimization: 0, 1, 2, 3, s or z. AIR is independent.
     #[arg(short = 'O', long, value_enum, ignore_case = true, requires = "aot_output")]
@@ -161,24 +163,25 @@ struct Cli {
     #[arg(long, value_name = "N", default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..=2))]
     abi_version: u32,
 
-    /// Runtime to link against (--build).
+    /// Runtime to link against (--build), or the VM library (--dev).
     ///
     /// By default the one beside `ash`, then the usual library directories,
     /// and for a program that loads HDLLs, failing all that, the copy `ash`
     /// carries inside itself.
-    #[arg(long, value_name = "PATH", requires = "build")]
+    #[arg(long, value_name = "PATH", requires = "linked")]
     runtime: Option<PathBuf>,
 
-    /// A static library or object to link into the program (--build); repeatable.
+    /// A static library or object to link into the program (--build, --dev);
+    /// repeatable.
     ///
     /// For an Android or iOS program this is where its natives come from: a
     /// phone app cannot open an HDLL, so each library the program uses
     /// (`libhlwindow.a`) is linked in whole and its `hlp_<name>` entries
     /// answer the program's native calls.
-    #[arg(long = "native-lib", value_name = "PATH", requires = "build")]
+    #[arg(long = "native-lib", value_name = "PATH", requires = "linked")]
     native_libs: Vec<PathBuf>,
 
-    /// Target triple for --build/--emit-aot. Defaults to this machine, built
+    /// Target triple for --build, --emit-aot and --dev. Defaults to this machine, built
     /// for this machine's CPU.
     ///
     /// Naming a target, this machine's included, builds for a generic CPU, so
@@ -255,9 +258,17 @@ struct Cli {
     #[arg(long, default_value_t = false)]
     quiet: bool,
 
-    /// Enable hot-reload support (converts direct calls to indirect dispatch)
+    /// Load a changed program into the running one on `hl.Api.checkReload()`.
     #[arg(long, default_value_t = false)]
     hot_reload: bool,
+
+    /// Build an Android app for development: a library that carries the VM and
+    /// the program as bytecode, so the running app can reload the program.
+    ///
+    /// Writes libmain.so, or the file `--build` names. `--runtime` names the
+    /// VM library to link in place of the one beside `ash`.
+    #[arg(long, requires = "target", conflicts_with_all = ["emit_aot", "pgo", "allow_refused"])]
+    dev: bool,
 
     /// Run the AIR pipeline over every function and write the result as a
     /// HashLink bytecode file, then exit without running the program.
@@ -1081,6 +1092,8 @@ fn refuse_llvm_flags(cli: &Cli) -> Result<()> {
         Some("--allow-refused")
     } else if cli.hot_reload {
         Some("--hot-reload")
+    } else if cli.dev {
+        Some("--dev")
     } else if cli.jit_tier.as_deref().map(TierMode::parse) == Some(Some(TierMode::Llvm)) {
         Some("--jit-tier=llvm")
     } else {
@@ -1220,6 +1233,7 @@ fn run() -> Result<()> {
         let fusion = !cli.no_tree_fusion
             && std::env::var("ASH_TREE_FUSION_SURVEY").as_deref() != Ok("only")
             && !cli.hot_reload
+            && !cli.dev
             && cli.build.is_none()
             && cli.emit_aot.is_none()
             && cli.emit_optimized.is_none()
@@ -1521,6 +1535,21 @@ fn run() -> Result<()> {
         if mode == "only" {
             return Ok(());
         }
+    }
+
+    #[cfg(feature = "llvm")]
+    if cli.dev {
+        let triple = cli.target.as_deref().expect("--dev requires --target");
+        let out = cli.build.clone().unwrap_or_else(|| "libmain.so".into());
+        return ash_core::llvm::app_library::build(&ash_core::llvm::app_library::AppRequest {
+            file: &hl_path,
+            out: &out,
+            triple,
+            vm: cli.runtime.as_deref(),
+            native_libs: &cli.native_libs,
+            abi_version: cli.abi_version,
+            quiet: cli.quiet,
+        });
     }
 
     #[cfg(feature = "llvm")]

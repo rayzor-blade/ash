@@ -18,9 +18,10 @@
 # wasm-assets job); its contents go beside the binary, where
 # `ash --build x.wasm` looks for them. The second holds one directory per
 # target, each with that target's libash_std.a (the ios-assets, android-assets
-# and desktop-assets jobs); they go beside the binary the same way, for
-# `ash --build --target <triple>`. iOS ones are packaged on macOS only, the
-# one host that can link for iOS. A macOS tarball carries the runtime of the
+# and desktop-assets jobs), and for some Android ones libash_vm.a. They go
+# beside the binary the same way, for `ash --build --target <triple>` and
+# `ash --dev`. iOS ones are packaged on macOS only, the one host that can link
+# for iOS. A macOS tarball carries the runtime of the
 # other macOS architecture, never its own: the binary already bundles that.
 set -euo pipefail
 
@@ -187,6 +188,11 @@ if [[ -n "$MOBILE_ASSETS" && -d "$MOBILE_ASSETS" ]]; then
     mkdir -p "$DIST/$triple"
     cp "${dir}libash_std.a" "$DIST/$triple/"
     echo "bundled the $triple runtime"
+    # The VM library `ash --dev` links, for the targets that have one.
+    if [[ -f "${dir}libash_vm.a" ]]; then
+      cp "${dir}libash_vm.a" "$DIST/$triple/"
+      echo "bundled the $triple VM library"
+    fi
   done
 fi
 

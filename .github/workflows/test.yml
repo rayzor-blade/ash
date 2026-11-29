@@ -209,6 +209,11 @@ jobs:
         run: |
           rustup target add x86_64-linux-android
           cargo rustc -p ash_std --target x86_64-linux-android --release --crate-type staticlib
+          # The VM's build links ash_std's shared form too. The variable is
+          # set for this command alone, since `ash` would take it as a linker.
+          ndk="${ANDROID_NDK_HOME:-$ANDROID_NDK_ROOT}"
+          CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/x86_64-linux-android26-clang" \
+            cargo rustc -p ash_vm --target x86_64-linux-android --release --crate-type staticlib
           cargo test -p ash --test android_library -- --nocapture
 
   hdll-callbacks:

@@ -444,6 +444,7 @@ pub fn emit_aot_with_options(request: AotRequest<'_>, options: crate::aot_option
             wasm_fibers,
             quiet,
             &native_symbols,
+            None,
         );
         // The objects are scratch either way. Keeping them after a failure
         // only helps if someone is told they exist.
@@ -588,6 +589,7 @@ fn emit_wasm(
         wasm_fibers,
         quiet,
         &library_primitives,
+        None,
     );
     if linked.is_ok() {
         let _ = std::fs::remove_file(&object);

@@ -316,6 +316,58 @@ build one (below) and put it there or name it with `--runtime`.
   --release --crate-type staticlib`, because the library's shared build would
   need the NDK as cargo's linker. The headers come from the same SDK.
 
+### Android app with hot reload
+
+For an Android target, `--dev` builds a library for development. It holds the
+ash VM and your program as bytecode, so the app that runs can take a new version
+of the program.
+
+```sh
+ash --dev --target aarch64-linux-android --native-lib libhost.a app.hl
+```
+
+The command writes `libmain.so`, or the file that `--build` names. The window
+host and your native libraries are the same as for a compiled app. The library
+is linked for API level 26, which `ASH_ANDROID_API` changes. The build compiles
+no code of your program, so it costs only the link. The program runs on the
+interpreter and the Cranelift compiler, which makes it slower than a compiled
+app. Use a compiled app for a release.
+
+The build links the VM library, `libash_vm.a`. ash looks for it in
+`<ash directory>/<triple>/`, and `--runtime` names another file. The targets are
+`aarch64-linux-android` and `x86_64-linux-android`.
+
+To build the VM library from source, name the NDK compiler as the linker for
+this one command. `$NDK` is the NDK folder, and the folder under `prebuilt` is
+`darwin-x86_64` on a Mac.
+
+```sh
+CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang" \
+  cargo rustc -p ash_vm --target aarch64-linux-android --release \
+  --crate-type staticlib
+```
+
+At start, the app writes your program to `.ash/main.hl` in its files directory
+and runs it from there. `Sys.programPath()` returns that path. To reload the
+program in the app:
+
+1. Write the new bytecode to a second file in the same directory.
+2. Rename that file to the path that `Sys.programPath()` returns.
+3. Call `hl.Api.checkReload()`.
+
+The rules for what can reload are the desktop ones, in
+[Hot reload](debugging.md#hot-reload). If a change cannot load, the app prints
+`[hot-reload] reload refused:` and the reason on stderr.
+
+A restarted app runs the last program that it received. To run a change that was
+refused, write the file and restart the app. If you install an app with a
+different program, that program replaces the file. If a received program stops
+the app at start, install such an app, or clear the data of the app.
+
+A new version of the program can call each primitive of the libraries in the
+app. If the program calls a primitive of a library that the app does not link,
+the call raises an error.
+
 ## Native libraries on a desktop
 
 A desktop program that names an HDLL loads it when the program runs, and it

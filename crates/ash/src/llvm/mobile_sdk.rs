@@ -32,10 +32,12 @@ pub(crate) struct MobileDriver {
     pub args: Vec<String>,
 }
 
-pub(crate) fn driver(triple: &str) -> Result<MobileDriver> {
+/// `android_api` is the level an Android link is for when `ASH_ANDROID_API`
+/// names none; `None` takes [`DEFAULT_API`].
+pub(crate) fn driver(triple: &str, android_api: Option<u32>) -> Result<MobileDriver> {
     match os(triple) {
         Some("ios") => ios_driver(triple),
-        Some(_) => android_driver(triple),
+        Some(_) => android_driver(triple, android_api.unwrap_or(DEFAULT_API)),
         None => bail!("{triple} is not a mobile target"),
     }
 }
@@ -154,12 +156,12 @@ pub(crate) fn android_clang_triple(triple: &str, api: u32) -> Result<String> {
     Ok(format!("{base}{api}"))
 }
 
-fn android_api() -> Result<u32> {
+fn android_api(default: u32) -> Result<u32> {
     match std::env::var("ASH_ANDROID_API") {
         Ok(v) if !v.is_empty() => v
             .parse()
             .map_err(|_| anyhow!("ASH_ANDROID_API must be an API level such as 24, not `{v}`")),
-        _ => Ok(DEFAULT_API),
+        _ => Ok(default),
     }
 }
 
@@ -253,8 +255,8 @@ fn prebuilt(ndk: &Path) -> Option<PathBuf> {
         .find(|p| p.is_dir())
 }
 
-fn android_driver(triple: &str) -> Result<MobileDriver> {
-    let api = android_api()?;
+fn android_driver(triple: &str, default_api: u32) -> Result<MobileDriver> {
+    let api = android_api(default_api)?;
     let clang_triple = android_clang_triple(triple, api)?;
     let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from);
     let ndk = find_ndk(&|v| std::env::var_os(v).filter(|s| !s.is_empty()), home.as_deref())

@@ -73,6 +73,24 @@ pub fn defined_symbols(archives: &[PathBuf]) -> HashSet<String> {
         .collect()
 }
 
+/// As [`defined_symbols`], without the hidden ones: the names a link outside
+/// the library may be left able to reach.
+pub fn exported_symbols(archives: &[PathBuf]) -> HashSet<String> {
+    archives
+        .iter()
+        .filter_map(|archive| defined_in(archive).ok())
+        .flatten()
+        .filter(|symbol| !symbol.hidden)
+        .map(|symbol| {
+            symbol
+                .name
+                .strip_prefix('_')
+                .unwrap_or(&symbol.name)
+                .to_string()
+        })
+        .collect()
+}
+
 /// The function names the wasm objects and archives define, for a primitive the program can
 /// call by its symbol. A file that is not readable defines none; the link says so when it comes
 /// to it.

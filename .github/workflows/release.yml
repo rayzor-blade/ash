@@ -208,6 +208,16 @@ jobs:
             cp "target/$triple/release/libash_std.a" "android-assets/$triple/"
             "$strip" --strip-debug "android-assets/$triple/libash_std.a"
           done
+          # The VM an `ash --dev` app links. Cranelift, which it compiles
+          # with, has no 32-bit ARM backend. The VM depends on ash_std, whose
+          # shared build cargo links too, so it needs the NDK's linker.
+          for triple in aarch64-linux-android x86_64-linux-android; do
+            linker="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/${triple}26-clang"
+            variable="CARGO_TARGET_$(echo "$triple" | tr 'a-z-' 'A-Z_')_LINKER"
+            env "$variable=$linker" cargo rustc -p ash_vm --target "$triple" --release --crate-type staticlib
+            cp "target/$triple/release/libash_vm.a" "android-assets/$triple/"
+            "$strip" --strip-debug "android-assets/$triple/libash_vm.a"
+          done
           find android-assets -type f -exec ls -la {} \;
 
       - uses: actions/upload-artifact@v4

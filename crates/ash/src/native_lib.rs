@@ -8,6 +8,9 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, Once, OnceLock};
 use tempfile::TempDir;
 
+mod linked;
+pub use linked::register_linked_natives;
+
 /// Whether to suppress ash's own startup diagnostics.
 ///
 /// These lines go to stderr, and stderr is compared against an oracle's by the
@@ -494,9 +497,10 @@ fn symbol_table() -> &'static Mutex<HashMap<String, usize>> {
 /// What HashLink binds a primitive to when its library is optional (`?lib`)
 /// and the primitive, or the library, is missing: a stub that raises
 /// "Primitive or library is missing" when called. `None` for a required
-/// library, where a missing primitive stays an error.
+/// library, where a missing primitive stays an error. In a program whose
+/// primitives are linked in, every library is bound this way.
 fn optional_stub(library_name: &str) -> Option<*mut c_void> {
-    if !library_name.starts_with('?') {
+    if !library_name.starts_with('?') && !linked::active() {
         return None;
     }
     std_symbol_addr("hlp_prim_not_loaded").map(|a| a as *mut c_void)
@@ -982,6 +986,14 @@ impl NativeFunctionResolver {
             }
             return Ok(());
         }
+        if linked::active() {
+            // Linked code is not known to carry the write barrier, and a
+            // reload can start calling any of it.
+            static NOTED: Once = Once::new();
+            if linked::any() {
+                NOTED.call_once(|| note_native_library("the app's linked libraries", false));
+            }
+        }
         let mut libs: HashSet<String> = HashSet::new();
         for native in natives {
             let clean = native.lib.strip_prefix('?').unwrap_or(&native.lib);
@@ -997,7 +1009,7 @@ impl NativeFunctionResolver {
                 // or re-log.
                 continue;
             }
-            if host_covers_library(lib_name, natives) {
+            if linked::active() || host_covers_library(lib_name, natives) {
                 continue;
             }
             let mut candidates = vec![search_dir.join(format!("{}.hdll", lib_name))];
@@ -1142,7 +1154,12 @@ impl NativeFunctionResolver {
                             .lock()
                             .expect("symbol table poisoned")
                             .insert(key.clone(), stub as usize);
-                        missing.push(format!("{key} (optional)"));
+                        let why = if linked::active() {
+                            "not linked"
+                        } else {
+                            "optional"
+                        };
+                        missing.push(format!("{key} ({why})"));
                     } else {
                         missing.push(key);
                     }
@@ -1198,6 +1215,10 @@ impl NativeFunctionResolver {
             return std_symbol_addr(function_name)
                 .map(|a| a as *mut c_void)
                 .ok_or_else(|| anyhow!("{} native '{}' not found", clean_lib, function_name));
+        }
+
+        if let Some(addr) = linked::primitive(function_name) {
+            return Ok(addr);
         }
 
         let Some(library) = NativeLibraryManager::get_registered(clean_lib) else {

@@ -363,6 +363,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "ash_vm"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "ash_core",
+ "ash_interp",
+ "libc",
+ "tempfile",
+]
+
+[[package]]
 name = "ash_wasm_emit"
 version = "0.1.0"
 dependencies = [

@@ -703,7 +703,9 @@ jobs:
           make_latest: true
 
       - name: Publish rolling nightly
-        if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
+        # Main only: a manual run on a branch tests the build and publishes
+        # nothing.
+        if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule')
         uses: softprops/action-gh-release@v2
         with:
           tag_name: nightly

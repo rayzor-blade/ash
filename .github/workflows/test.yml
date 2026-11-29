@@ -60,6 +60,11 @@ jobs:
       - name: Test ash_core
         run: cargo test -p ash_core --lib
 
+      # The VM an `ash --dev` app links, built without LLVM: it runs the
+      # committed programs and reloads them.
+      - name: Test the VM library
+        run: cargo test -p ash_vm
+
       - uses: actions/setup-node@v4
         with:
           node-version: "22"

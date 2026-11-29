@@ -1511,7 +1511,7 @@ impl HLInterpreter {
     /// Get the base (highest address) of the current thread's stack.
     /// Used for GC conservative scanning — scans from stack base down to current SP.
     fn thread_stack_base() -> usize {
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
         {
             unsafe {
                 let thread = libc::pthread_self();
@@ -1521,7 +1521,9 @@ impl HLInterpreter {
                 }
             }
         }
-        #[cfg(target_os = "linux")]
+        // Android is its own `target_os`. An app thread's stack is small, so
+        // the guess below would send the collector past its end.
+        #[cfg(any(target_os = "linux", target_os = "android"))]
         {
             // pthread_getattr_np, NOT pthread_attr_init: init creates a
             // FRESH default attr whose stack fields are null, so the old

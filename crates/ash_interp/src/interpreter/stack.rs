@@ -602,9 +602,10 @@ impl HLInterpreter {
             return functions;
         }
 
+        #[cfg_attr(target_os = "android", allow(unused_mut))]
         let mut pcs = [std::ptr::null_mut::<c_void>(); MAX_FRAMES];
 
-        #[cfg(unix)]
+        #[cfg(all(unix, not(target_os = "android")))]
         let count = unsafe { libc::backtrace(pcs.as_mut_ptr(), MAX_FRAMES as i32).max(0) as usize };
 
         #[cfg(windows)]
@@ -617,7 +618,9 @@ impl HLInterpreter {
             ) as usize
         };
 
-        #[cfg(not(any(unix, windows)))]
+        // Android's C library has `backtrace` from API 33 only, so there the
+        // unwinder's walk above is the only one.
+        #[cfg(any(target_os = "android", not(any(unix, windows))))]
         let count = 0;
 
         for pc in pcs.iter().take(count) {

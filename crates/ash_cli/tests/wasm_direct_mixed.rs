@@ -19,6 +19,16 @@ fn runtime_object() -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
+/// A command for a build, naming the runtime object these tests found: `ash`
+/// looks only beside itself.
+fn ash_build() -> Command {
+    let mut command = Command::new(ash_cli_bin());
+    if let Some(runtime) = runtime_object() {
+        command.env("ASH_RUNTIME", runtime);
+    }
+    command
+}
+
 fn lines(stdout: &[u8]) -> Vec<String> {
     String::from_utf8_lossy(stdout)
         .lines()
@@ -107,7 +117,7 @@ fn a_wasm_build_is_direct_and_refuses_the_removed_modes() {
 
     let build = |mode: Option<&str>| {
         let wasm = dir.path().join(format!("program_{}.wasm", mode.unwrap_or("default")));
-        let mut build = Command::new(ash_cli_bin());
+        let mut build = ash_build();
         build.env_remove("ASH_WASM_DIRECT");
         if let Some(mode) = mode {
             build.env("ASH_WASM_DIRECT", mode);
@@ -155,7 +165,7 @@ fn a_function_the_backend_cannot_emit_is_an_error_or_a_raising_stub() {
     std::fs::copy(tests_dir().join("asm_add.hl"), &hl).unwrap();
     let wasm = dir.path().join("program.wasm");
 
-    let mut refused = Command::new(ash_cli_bin());
+    let mut refused = ash_build();
     refused.env_remove("ASH_WASM_DIRECT");
     refused
         .args(["--target", TARGET, "--build"])
@@ -167,7 +177,7 @@ fn a_function_the_backend_cannot_emit_is_an_error_or_a_raising_stub() {
     assert!(log.contains("could not be lowered") && log.contains("findex="), "{log}");
     assert!(!wasm.exists());
 
-    let mut allowed = Command::new(ash_cli_bin());
+    let mut allowed = ash_build();
     allowed.env_remove("ASH_WASM_DIRECT");
     allowed
         .args(["--target", TARGET, "--allow-refused", "--build"])
@@ -214,7 +224,7 @@ fn a_profiled_method_call_is_guarded_and_matches_the_interpreter() {
     for fibers in [false, true] {
         let build = |name: &str, pgo: bool| {
             let wasm = dir.path().join(format!("{name}_{fibers}.wasm"));
-            let mut cmd = Command::new(ash_cli_bin());
+            let mut cmd = ash_build();
             if fibers {
                 cmd.env("ASH_WASM_FIBERS", "1");
             }
@@ -274,7 +284,7 @@ fn static_devirtualization_changes_the_module_and_keeps_its_behavior() {
     for fibers in [false, true] {
         let build = |name: &str, off: bool| {
             let wasm = dir.path().join(format!("{name}_{fibers}.wasm"));
-            let mut cmd = Command::new(ash_cli_bin());
+            let mut cmd = ash_build();
             cmd.env_remove("ASH_AOT_NO_STATIC_DEVIRT");
             if off {
                 cmd.env("ASH_AOT_NO_STATIC_DEVIRT", "1");
@@ -357,7 +367,7 @@ fn check_with(main_class: &str, fallback: &str, compile: bool) {
 
     for fibers in [false, true] {
         let wasm = dir.path().join(format!("program_{fibers}.wasm"));
-        let mut build = Command::new(ash_cli_bin());
+        let mut build = ash_build();
         build
             .args(["--target", TARGET, "--build"])
             .arg(&wasm)

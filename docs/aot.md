@@ -362,7 +362,9 @@ The rules for what can reload are the desktop ones, in
 A restarted app runs the last program that it received. To run a change that was
 refused, write the file and restart the app. If you install an app with a
 different program, that program replaces the file. If a received program stops
-the app at start, install such an app, or clear the data of the app.
+the app at start, install such an app, or clear the data of the app. If the new
+app holds the same program as the old one, for example after you undo a change,
+the received file stays.
 
 A new version of the program can call each primitive of the libraries in the
 app. If the program calls a primitive of a library that the app does not link,

@@ -95,6 +95,7 @@ four threads this way in a page, one Worker each.
 |---|---|---|
 | `wasm32-wasip1` | one at a time, each body run to completion | cannot block: waiting on another thread hangs |
 | `wasm32-wasip1` + fibers | taking turns on one agent | suspends; the others run |
+| `wasm32-wasip1-threads` | in parallel, one agent each | waits on its own agent; the others run |
 | `wasm32-wasip1-threads` + fibers | in parallel, one agent each | suspends; the others run |
 
 A page needs cross-origin isolation (COOP/COEP) for shared memory. A Worker

@@ -1215,30 +1215,7 @@ pub(crate) unsafe fn park(waiter: Waiter, deadline: Option<Instant>) -> bool {
             // on a thread the collector does not know about — so it waits on the
             // OS instead and only reads the notification the waker leaves.
             worker_trace("park-foreign", waiter.token, deadline.is_some() as u64);
-            loop {
-                // Polled here for the same reason `park-main` polls: a registered
-                // mutator that never reaches a safepoint holds up every world
-                // stop for as long as it waits. This loop used to sleep without
-                // one, so a foreign thread parked on a token was invisible to the
-                // collector until its waker arrived.
-                crate::rt::gc_safepoint();
-                match wait_status(waiter.token) {
-                    Some(WaitStatus::Notified) => {
-                        finish_wait(waiter.token);
-                        return true;
-                    }
-                    Some(WaitStatus::TimedOut) | None => {
-                        finish_wait(waiter.token);
-                        return false;
-                    }
-                    Some(WaitStatus::Waiting) => {}
-                }
-                if deadline.is_some_and(|limit| Instant::now() >= limit) {
-                    let _ = claim_timeout(waiter.token);
-                    return finish_wait(waiter.token) == Some(WaitStatus::Notified);
-                }
-                std::thread::sleep(std::time::Duration::from_micros(50));
-            }
+            return wait_in_place(waiter, deadline, std::time::Duration::from_micros(50));
         }
         if waiter.fiber_id == 0 {
             worker_trace("park-main", waiter.token, deadline.is_some() as u64);
@@ -1280,6 +1257,22 @@ pub(crate) unsafe fn park(waiter: Waiter, deadline: Option<Instant>) -> bool {
             active.set(Some(fiber));
         });
         yield_now_backend();
+        // A wasm build without the fiber transform returns from the yield at
+        // once, with the request still here. On a worker the waker is another
+        // agent, so wait for it in place.
+        #[cfg(all(target_family = "wasm", target_feature = "atomics"))]
+        if !is_main_thread()
+            && ACTIVE_FIBER.with(|active| {
+                let Some(mut fiber) = active.get() else {
+                    return false;
+                };
+                let unsuspended = fiber.pending_park.take().is_some();
+                active.set(Some(fiber));
+                unsuspended
+            })
+        {
+            return wait_in_place(waiter, deadline, std::time::Duration::from_millis(1));
+        }
         let notified = ACTIVE_FIBER.with(|active| {
             active
                 .get()
@@ -1969,6 +1962,8 @@ pub(crate) unsafe fn block_yield() {
 
 #[cfg(not(target_family = "wasm"))]
 mod host_program;
+mod in_place;
+use in_place::wait_in_place;
 
 #[cfg(test)]
 mod host_wait_tests {

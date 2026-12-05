@@ -1,52 +1,59 @@
 # Ahead-of-time compilation
 
 `ash --build` compiles a HashLink program to a native executable or a wasm
-module. The result contains no bytecode and no interpreter; nothing compiles
+module. The result contains no bytecode and no interpreter, and nothing compiles
 at run time.
 
-The cost moves to the build: a large program is a real optimising compile,
-not a JIT promotion. Most of this page is about that cost and its dials.
+The compile work moves to the build. A large program gets a full optimizing
+compile, where a JIT promotes hot functions while the program runs. The native
+sections below describe that cost and the options and variables that control it.
 
 ## Native
+
+The input, `prog.hl`, is the HashLink bytecode of your program.
 
 ```
 ash --build prog prog.hl
 ./prog
 ```
 
-`ash` emits the code, links it and finds the runtime on its own: beside the
-`ash` binary first, then the usual library directories. `--runtime <path>` or
-`ASH_RUNTIME` names one explicitly. `--emit-aot prog.o` stops at the object
-file for a caller that links itself.
+`ash` emits the code, links it and finds the runtime on its own. It looks beside
+the `ash` binary first, then in the usual library directories.
+`--runtime <path>` or `ASH_RUNTIME` names a runtime directly.
+`--emit-aot prog.o` stops at the object file, for a caller that links the
+program itself.
 
 ### Programs that load HDLLs
 
-An HDLL and the program must share one runtime. Two copies in one process
-means two garbage collectors, and they crash as soon as one meets the other's
-objects. `ash` detects that the program loads HDLLs, links the runtime as a
-shared library, and stages it beside the executable under both names an HDLL
-may import: `libhl.1.dylib` (HashLink 1.x builds) and the bare
-`libhl.dylib`. `--abi-version 2` stages `libhl.2.dylib` for HDLLs built
-against HashLink 2.
+An HDLL is a HashLink native library. An HDLL and the program must share one
+runtime. Two copies in one process mean two garbage collectors, and the process
+crashes as soon as one meets the objects of the other. `ash` detects that the
+program loads HDLLs and links the runtime as a shared library. It stages the
+library beside the executable under both names that an HDLL can import:
+`libhl.1.dylib` (HashLink 1.x builds) and the bare `libhl.dylib`.
+`--abi-version 2` stages `libhl.2.dylib` for HDLLs built against HashLink 2.
 
-You supply the `.hdll` files. An AOT binary looks for them in its own
-directory, then the working directory, and nowhere else.
+You supply the `.hdll` files. An AOT binary looks for them in its own directory
+and then in the working directory. It looks in no other place.
 
-If no runtime is installed anywhere, `ash` writes out the copy it carries
-inside itself, so a machine that has never built the workspace still works.
+If no runtime is installed anywhere, `ash` writes out the copy that it carries
+inside itself. A machine that never built the workspace can still build a
+program.
 
-The reverse case fails deliberately: linking a program that loads no HDLL
-against the shared runtime stops with `fixup error ... does not have
-address`. Such a program is emitted in static mode and references the
-runtime directly.
+The reverse case fails on purpose. If you link a program that loads no HDLL
+against the shared runtime, the link stops with
+`fixup error ... does not have address`. `ash` emits such a program in static
+mode. The program links the static runtime, `libash_std.a`, and references it
+directly.
 
 ### Build time and memory
 
-For a native target, the emitter shards the program across threads. Each shard keeps a slice of
-the functions, reduces the rest to declarations, and runs LLVM's optimiser
-and code generator on its slice; the emitter writes the object holding the
-program's data itself. `--build` hands every object to the linker at once;
-`--emit-aot` joins them into the one object file it writes.
+For a native target, ash splits the program into shards and works on them across
+threads. Each shard keeps a slice of the functions, reduces the rest to
+declarations, and runs the LLVM optimizer and code generator on its slice. ash
+writes the object that holds the program's data itself. `--build` hands every
+object to the linker at once. `--emit-aot` joins them into the one object file
+that it writes.
 
 An 8,577-function game on a ten-core Apple M-series machine:
 
@@ -57,47 +64,55 @@ An 8,577-function game on a ten-core Apple M-series machine:
 | 4 | 42 s | 4.3 GB |
 | 8 | 45 s | 4.9 GB |
 
-One shard is the single-module path, where
-the optimiser sees all 9,021 bodies at once and its cost grows faster than
-linearly in module size; splitting in two cuts the work by six, not two.
-Beyond two shards the gain is ordinary parallelism, and it flattens because
-every shard reads the whole program before discarding what it does not own.
-Memory scales with shard count for the same reason.
+One shard is the single-module path. There the optimizer sees all 9,021 bodies
+at once, and its cost grows faster than linearly with the size of the module.
+Splitting in two cuts the work by six, and not by the two that parallelism alone
+gives. Beyond two shards the gain is ordinary parallelism. It flattens because
+every shard reads the whole program before it discards what it does not own.
+Memory grows with the shard count for the same reason.
 
-The default is half the machine's cores, clamped to [2, 6]. Set `ASH_AOT_SHARDS=2`
-on a memory-constrained machine, or `1` for the smallest footprint.
+The default is half the cores of the machine, limited to the range 2 to 6. On a
+machine with little memory, set `ASH_AOT_SHARDS=2`. For the smallest footprint,
+set `ASH_AOT_SHARDS=1`.
 
 ### Persistent AIR reuse
 
-Native and WASM builds cache lowered and optimized AIR per function on disk,
-under a 512 MiB budget. `--air-cache-stats` reports reuse and stage timings;
-`--air-cache-dir PATH` selects a directory, `--air-cache-mb N` changes the
-budget, and `--no-air-cache` disables persistence. `ash air-cache` inspects the
-cache; `ash air-cache --clear` clears it. A change to the compiler, target, ABI,
-profile, options or dependencies invalidates the cached entry.
+AIR is the intermediate representation of ash. Native and wasm builds cache the
+lowered and optimized AIR of each function on disk, with a budget of 512 MiB.
+These options control the cache:
+
+- `--air-cache-stats` reports reuse and stage timings.
+- `--air-cache-dir PATH` selects a directory.
+- `--air-cache-mb N` changes the budget.
+- `--no-air-cache` turns the on-disk cache off.
+
+`ash air-cache` inspects the cache, and `ash air-cache --clear` empties it. A
+change to the compiler, target, ABI, profile, options or dependencies
+invalidates the cached entry.
 
 A native build still runs LLVM IR emission, optimization, code generation and
-linking each time, and a wasm build still runs the direct emitter and the link.
-The [Ashui measurements](wasm/air-cache-build-times.md), taken when wasm builds
-still used LLVM, show the cost of those stages separately. See [the cache contract](debugging.md#persistent-air-cache-for-aot)
-for invalidation details and environment equivalents.
+linking each time. A wasm build still runs the direct emitter and the link. The
+[Ashui measurements](wasm/air-cache-build-times.md) show the cost of those
+stages separately. They were taken while wasm builds still used LLVM. [The cache
+contract](debugging.md#persistent-air-cache-for-aot) has the details of
+invalidation and the matching environment variables.
 
 ### Optimization options
 
-`-O0`, `-O1`, `-O2`, `-O3`, `-Os` and `-Oz` select LLVM IR optimization
-and its matching codegen level. The long form is `--opt-level`.
-`-Os` and `-Oz` set size attributes and use codegen level 2.
-AIR keeps its own level, normally 3, so its inlining and allocation removal
-remain available independently of LLVM's settings.
+`-O0`, `-O1`, `-O2`, `-O3`, `-Os` and `-Oz` select the LLVM IR optimization
+level and the matching codegen level. The long form is `--opt-level`. `-Os` and
+`-Oz` set size attributes and use codegen level 2. AIR keeps its own level,
+normally 3. Its inlining and allocation removal therefore work independently of
+the LLVM options.
 
 | Option | Controls |
 |---|---|
 | `-O`, `--opt-level 0\|1\|2\|3\|s\|z` | LLVM IR pipeline and matching codegen effort (native targets) |
-| `--air-opt-level 0\|1\|2\|3` | AIR lowering/optimization configuration (native and wasm targets) |
+| `--air-opt-level 0\|1\|2\|3` | AIR lowering and optimization level (native and wasm targets) |
 | `--codegen-opt-level 0\|1\|2\|3` | Override machine codegen effort independently of `-O` (native targets) |
 
-A wasm build is made by the direct emitter, not LLVM, so `-O` and
-`--codegen-opt-level` do not change its output; `--air-opt-level` does. The
+The direct emitter makes a wasm build, not LLVM, so `-O` and
+`--codegen-opt-level` do not change its output. `--air-opt-level` does. The
 [LLVM WASM research](wasm/llvm-build-times.md) measured codegen levels on wasm
 builds from before the direct backend.
 
@@ -109,42 +124,42 @@ ash -Oz --build app app.hl
 ash --air-opt-level 0 --build app.wasm --target wasm32-wasip1-threads app.hl
 ```
 
-Explicit options override the corresponding environment settings. With no
-options, the defaults and environment variables apply. A selected `-O` also
-overrides `ASH_AOT_CODEGEN_LEVEL` unless `--codegen-opt-level` is specified.
-Options apply to `--build` and `--emit-aot`. The settings belong to one build
-and are inherited by shard workers. Library callers can use
-`emit_aot_with_options` without changing existing `AotRequest` values or
-`emit_aot` calls.
+An option overrides the matching environment variable. With no options, the
+defaults and the environment variables apply. A selected `-O` also overrides
+`ASH_AOT_CODEGEN_LEVEL`, unless you give `--codegen-opt-level`. The options
+apply to `--build` and `--emit-aot`. They belong to one build, and the shard
+workers inherit them. Library callers can use `emit_aot_with_options`. It leaves
+existing `AotRequest` values and `emit_aot` calls unchanged.
 
-### Dials
+### Build variables and flags
 
 | variable | effect |
 |---|---|
-| `ASH_AOT_SHARDS=N` | shard count. `1` is the single-module path, and the first thing to try when a sharded build misbehaves |
+| `ASH_AOT_SHARDS=N` | shard count. If a sharded build misbehaves, try `1` first, the single-module path |
 | `ASH_AOT_CODEGEN_LEVEL=0..3` | LLVM machine-codegen effort for native builds (default 3), independent of AIR and IR optimization. A wasm build ignores it |
-| `ASH_AOT_NO_OPT=1` | skip the optimiser: fast builds, readable stacks, much slower code |
-| `ASH_AOT_DUMP_IR=<path>` | write the LLVM IR. A directory takes `module.ll`; anything else is the file. Each shard's IR lands beside it |
-| `ASH_LLVM_PASSES=<spec>` | replace the optimiser pipeline (`default<O2>`, …); `off` skips it |
-| `ASH_AIR_LEVEL=0..3` | how hard the AIR optimiser works before LLVM sees the code |
+| `ASH_AOT_NO_OPT=1` | skip the optimizer. The build is fast and stacks are readable, and the code is much slower |
+| `ASH_AOT_DUMP_IR=<path>` | write the LLVM IR. A directory receives `module.ll`, and any other path is the file itself. The IR of each shard goes beside it |
+| `ASH_LLVM_PASSES=<spec>` | replace the optimizer pipeline (`default<O2>` and others). `off` skips it |
+| `ASH_AIR_LEVEL=0..3` | how much work the AIR optimizer does before LLVM sees the code |
 | `ASH_AIR_NO_WIDEN=1` | turn off loop widening, the one AIR pass that rewrites arithmetic |
-| `ASH_MIDDLE_END_LOG=1` | report how many functions were shielded from the optimiser |
-| `ASH_AOT_NO_STATIC_DEVIRT=1` | do not guess method-call targets from the classes the program instantiates; only a `--pgo` profile devirtualises. Applies to native and wasm targets alike. Safe; slower on monomorphic dispatch |
-| `ASH_WASM_DIRECT=nopolls,noshadow` | wasm targets only, which are always built by the direct AIR-to-wasm backend, with no LLVM module. `nopolls` leaves out the safepoint test at loop heads and `noshadow` the shadow frames: measurement switches, and a module built with either is not sound to run. Any other value is an error |
+| `ASH_MIDDLE_END_LOG=1` | report how many functions were shielded from the optimizer |
+| `ASH_AOT_NO_STATIC_DEVIRT=1` | do not guess method-call targets from the classes that the program instantiates. Only a `--pgo` profile devirtualizes. Applies to native and wasm targets. Safe to use, but slower on monomorphic dispatch |
+| `ASH_WASM_DIRECT=nopolls,noshadow` | wasm targets only. The direct AIR-to-wasm backend builds every wasm target, with no LLVM module. `nopolls` leaves out the safepoint test at loop heads, and `noshadow` leaves out the shadow frames. Both are measurement switches, and a module built with either can run incorrectly. Any other value is an error |
 
-Flags:
+The build also takes these flags:
 
-- `--target <triple>` cross-compiles. A named target, the build machine's
-  included, is built for a generic CPU. Native cross targets use one shard
-  because the host's `ld` reads one object format. A wasm build is not
-  sharded: the direct emitter writes one object. See
-  [Cross-compiling](#cross-compiling) for which triples a build accepts.
-- `--allow-refused` emits even when some functions could not be lowered; each
-  becomes a throw at the point it is reached. Without it a refusal stops the
-  build.
-- `--pgo=<profile>` devirtualises from a call-site profile recorded by running
-  the program once with `ASH_AOT_PROFILE_OUT` set. Every guard re-checks its
-  target, so a stale profile costs a compare. The `=` is required.
+- `--target <triple>` cross-compiles. A build with `--target` is for a generic
+  CPU. This holds for the triple of the build machine too. Native cross targets
+  use one shard, because the `ld` of the build machine reads one object format.
+  A wasm build has no shards, because the direct emitter writes one object.
+  [Cross-compiling](#cross-compiling) lists the triples that a build accepts.
+- `--allow-refused` lets the build go on past a function that ash cannot lower.
+  That function becomes a throw at the point where the program reaches it.
+  Without the flag, the build stops at such a function.
+- `--pgo=<profile>` devirtualizes from a call-site profile. To record the
+  profile, run the program once with `ASH_AOT_PROFILE_OUT` set. Every guard
+  checks its target again, so a stale profile costs one compare. The `=` is
+  required.
 
 ### Reading the emitter's output
 
@@ -155,70 +170,72 @@ Flags:
 [aot] data object: 9021 bodies stripped; prepare 547ms, codegen 369ms
 ```
 
-- **lowering** — bytecode to LLVM IR, ash's own work, single-threaded. The
-  floor on build time.
-- **shielded** — functions kept out of the optimiser because they catch
-  exceptions. A trap is a `setjmp`, and a local promoted out of memory has an
-  indeterminate value after the jump.
-- **kept** — bodies this shard emits; **carried** — small bodies it may
-  inline but will not emit; **stripped** — reduced to declarations;
-  **swept** — deleted as unreachable; **folded** / **declared** — data it can
-  read versus data it can only reference.
-- **prepare** — dominated by reading the stream, which every shard does in
-  full; the reason more shards stop helping.
+- `lowering` is the step from bytecode to LLVM IR. It is the work of ash itself,
+  on a single thread, and it sets the minimum build time.
+- `shielded` functions stay out of the optimizer because they catch exceptions.
+  A trap is a `setjmp`, and a local that the optimizer promoted out of memory
+  has an indeterminate value after the jump.
+- In the line for a shard, `kept` is the bodies that the shard emits, and
+  `carried` is the small bodies that it can inline but does not emit. `stripped`
+  is what ash reduced to declarations, and `swept` is what ash deleted as
+  unreachable. `folded` is data that the shard can read, and `declared` is data
+  that it can only reference.
+- `prepare` is mostly the time to read the stream, which every shard reads in
+  full. This is the reason that more shards stop helping.
 
 ### Exception stacks
 
-`haxe.CallStack` works in an AOT binary. Every function keeps its frame
-pointer, the object registers a table of body addresses and Haxe names at
-startup, and the runtime walks the frame chain through that table.
+`haxe.CallStack` works in an AOT binary. Every function keeps its frame pointer.
+At startup the object code that ash emits registers a table of body addresses
+and Haxe names. The runtime walks the chain of frames through that table.
 
-Do not strip the binary. The table is the primary source, so stacks survive
-stripping, but the runtime consults `dladdr` to keep runtime frames out of the
-trace, and without symbols that filter stops working. Optimised builds show fewer
-frames than unoptimised ones; inlining removed them.
+Stacks survive stripping, because the table is the primary source. Do not strip
+the binary anyway. The runtime consults `dladdr` to keep its own frames out of
+the trace, and without symbols that filter stops working. Optimized builds show
+fewer frames than unoptimized builds, because inlining removed them.
 
 ### Troubleshooting
 
 | symptom | cause | fix |
 |---|---|---|
-| `fixup error ... does not have address` at link | a static-mode object linked against the shared runtime | link the static `libash_std.a`, or emit a program that actually loads HDLLs |
+| `fixup error ... does not have address` at link | a static-mode object linked against the shared runtime | link the static `libash_std.a`, or emit a program that loads HDLLs |
 | `Native library 'ssl' not loaded` at startup | the `.hdll` is not beside the binary or in the working directory | copy the HDLLs next to the binary |
-| `no LC_RPATH's found` when an HDLL loads | the binary has no rpath for its own directory | build with `--build`, which adds it |
+| `no LC_RPATH's found` while an HDLL loads | the binary has no rpath for its own directory | build with `--build`, which adds it |
 | GC crash shortly after an HDLL loads | two runtimes in one process | link the shared runtime and stage `libhl` beside the binary |
-| `ld -r failed` | shards emitted for a foreign object format | guarded now; if it appears, set `ASH_AOT_SHARDS=1` and report it |
+| `ld -r failed` | shards emitted for a foreign object format | ash guards against this. If the error appears anyway, set `ASH_AOT_SHARDS=1` and report it |
 | build killed, machine swapping | too many shards for the memory | lower `ASH_AOT_SHARDS` |
-| a wrong answer only in the AOT binary | an optimiser or lowering bug | bisect: `ASH_AOT_SHARDS=1`, then `ASH_AIR_NO_WIDEN=1`, then `ASH_LLVM_PASSES=off`, then `ASH_AOT_NO_OPT=1` |
+| a wrong answer in the AOT binary only | a bug in the optimizer or in lowering | bisect: set `ASH_AOT_SHARDS=1`, then `ASH_AIR_NO_WIDEN=1`, then `ASH_LLVM_PASSES=off`, then `ASH_AOT_NO_OPT=1` |
 
 `cargo test -p ash --test aot_smoke` compiles a corpus with `--build` and
-compares each binary's output with the JIT's, byte for byte.
+compares the output of each binary with the output of the JIT, byte for byte.
 
 ### Limits of an AOT binary
 
 An AOT binary has no tiers, no on-stack replacement and no hot reload. The
-call-site profile is advisory. There is no bytecode in the binary, so nothing
-can be reloaded into it.
+call-site profile is advisory. There is no bytecode in the binary, so you cannot
+reload anything into it.
 
 ### Cross-compiling
 
-`--emit-aot out.o --target <triple>` writes an object for another
-architecture; linking it needs that architecture's toolchain and a runtime
-built for it, which is why the platform table calls these "objects only".
+`--emit-aot out.o --target <triple>` writes an object for another architecture.
+To link the object, you need the toolchain of that architecture and a runtime
+built for it.
 
-The release binary registers the LLVM backends for the targets ash claims:
-x86 (64- and 32-bit), AArch64, ARM, RISC-V 32 and 64, PowerPC64LE and s390x.
-`cargo test -p ash --test cross_targets` emits an object for each and checks
-its ELF header, so those triples are gated. wasm32 is not an LLVM target here:
-the direct backend builds it, and `wasm_target` tests it. A triple outside the
-set fails with `no target for <triple>`.
+The release binary registers the LLVM backends for the targets that ash claims:
+x86 (64-bit and 32-bit), AArch64, ARM, RISC-V 32 and 64, PowerPC64LE and s390x.
+`cargo test -p ash --test cross_targets` emits an object for each of them and
+checks its ELF header, so a test gates each of those triples. wasm32 is not an
+LLVM target here. The direct backend builds it, and the `wasm_target` tests
+cover it. A triple outside the set fails with `no target for <triple>`.
 
-The `-dev` tarballs (`ash-linux-x86_64-dev`, `ash-macos-aarch64-dev`;
+The `-dev` tarballs (`ash-linux-x86_64-dev`, `ash-macos-aarch64-dev`, and
 `ASH_DEV=1` on the install line) are the same ash built with
-`--features all-targets`, which registers every backend the LLVM it links
-was built with — MIPS, LoongArch, SPARC, Hexagon and the rest. Nothing
-checks those objects beyond emitting them; `ash --version` says
-`(all LLVM targets)` when a binary is that build. The default build leaves
-them out because their instruction tables are a third of the binary.
+`--features all-targets`. The feature registers every backend that the LLVM in
+the build supports, such as MIPS, LoongArch, SPARC and Hexagon. ash only emits
+those objects and does not check them. If a binary is that build,
+`ash --version` says `(all LLVM targets)`. The default build leaves the extra
+backends out, because their instruction tables are a third of the binary. The
+`-dev` tarballs and the `--dev` option are unrelated.
 
 ```
 ASH_DEV=1 curl -fsSL https://ash.rayzor.tech/install.sh | sh
@@ -227,35 +244,38 @@ ash --emit-aot game.o --target mips64el-unknown-linux-gnuabi64 game.hl
 
 ## Android and iOS
 
-`--build` links a program for a phone using only the platform SDK; nothing
-needs to be set.
+`--build` links a program for a phone with only the platform SDK. No variable is
+required.
 
 ```sh
 ash --build app --target aarch64-apple-ios-sim app.hl
 ash --build app --target aarch64-linux-android app.hl
 ```
 
-ash looks for the target's `libash_std.a` in `<ash directory>/<triple>/`, as
-it does for the other cross runtimes, and links it into the program. The
-release bundles them: the Android ones (`aarch64-linux-android`,
-`armv7-linux-androideabi`, `x86_64-linux-android`) in every tarball, and the iOS ones
-(`aarch64-apple-ios`, `aarch64-apple-ios-sim`, `x86_64-apple-ios`) in the
-macOS tarballs, since only a Mac can link for iOS. A source build has none:
-build one (below) and put it there or name it with `--runtime`.
+ash looks for the `libash_std.a` of the target in `<ash directory>/<triple>/`,
+as it does for the other cross runtimes, and links it into the program. The
+release bundles these runtimes. Every tarball carries the Android ones
+(`aarch64-linux-android`, `armv7-linux-androideabi` and `x86_64-linux-android`).
+The macOS tarballs carry the iOS ones (`aarch64-apple-ios`,
+`aarch64-apple-ios-sim` and `x86_64-apple-ios`), because only a Mac can link for
+iOS. A source build has none of them. The last item of this list shows how to
+build one. Put the runtime in `<ash directory>/<triple>/` or name it with
+`--runtime`.
 
-- iOS uses Xcode's compiler and SDK, found with `xcrun`. The device
-  (`aarch64-apple-ios`) and the simulator (`aarch64-apple-ios-sim`,
-  `x86_64-apple-ios`) are different outputs: the object records which it is
-  for, and `IPHONEOS_DEPLOYMENT_TARGET` sets the minimum version (14.0 when
-  unset).
-- Android uses the NDK's clang. ash finds the NDK at `ANDROID_NDK_HOME`, else
-  the newest under `ANDROID_HOME` or `ANDROID_SDK_ROOT`, else the newest under
-  Android Studio's default SDK location. `ASH_ANDROID_API` sets the API level
-  (24 when unset).
-- ash links the static runtime into a phone program whether or not it names
-  HDLLs, because a phone has no library to open beside it. ash ignores a bare
-  `CC` for these targets, because it names the host's compiler;
-  `ASH_LINKER_<triple>` still overrides the driver.
+- iOS uses the compiler and the SDK of Xcode, which ash finds with `xcrun`. The
+  device (`aarch64-apple-ios`) and the simulator (`aarch64-apple-ios-sim` and
+  `x86_64-apple-ios`) need different outputs. The object records which one it is
+  for. `IPHONEOS_DEPLOYMENT_TARGET` sets the minimum version, and the default is
+  14.0.
+- Android uses the clang of the NDK. ash finds the NDK at `ANDROID_NDK_HOME`. If
+  that is not set, ash looks for the newest NDK under `ANDROID_HOME` or
+  `ANDROID_SDK_ROOT`. If it finds none there, ash looks for the newest NDK under
+  the default SDK location of Android Studio. `ASH_ANDROID_API` sets the API
+  level, and the default is 24.
+- ash links the static runtime into every phone program, whether or not the
+  program names HDLLs. A phone has no library to open beside the program. ash
+  ignores a bare `CC` for these targets, because `CC` names the compiler of the
+  build machine. `ASH_LINKER_<triple>` still overrides the driver.
 - A program cannot open an HDLL on a phone. Pass each library the program
   needs as `--native-lib libfoo.a` (repeatable), and ash links the whole
   static library into the program. At startup the program finds each primitive
@@ -266,33 +286,35 @@ build one (below) and put it there or name it with `--runtime`.
 - A Rust static library contains its own copy of the standard library. Two
   copies in one link both define `rust_eh_personality`, and Apple's linker has
   no option to accept the duplicate. When a program links a Rust library with
-  `--native-lib`, ash first merges that library, and the runtime if it exports
-  the same internals, into one object that keeps only its C interface global.
-  On Apple targets one more symbol stays visible to the link: the personality
-  routine, which Rust uses to unwind a panic. Apple's linker accepts only a few
-  of these in a program, so the link keeps one copy for all the libraries.
-  This needs the tools the SDK already provides: Xcode's compiler driver and
-  `nm`, or the NDK's `llvm-nm` and `llvm-objcopy`.
+  `--native-lib`, ash first merges that library into one object that keeps only
+  its C interface global. If the runtime exports the same internals, ash merges
+  the runtime into the same object. On Apple targets, one more symbol stays
+  visible to the link. It is the personality routine, which Rust uses to unwind
+  a panic. Apple's linker accepts only a few of these routines in a program, so
+  the link keeps one copy for all the libraries. The merge needs tools that the
+  SDK already provides: the compiler driver and `nm` of Xcode, or `llvm-nm` and
+  `llvm-objcopy` of the NDK.
 - On iOS, UIKit owns the main thread and calls the app once per pass of its
-  loop. When the program links hlwindow, `main` therefore hands the program to
-  the window host's loop, `xwindow_run_turns`, and the program becomes a fiber
-  on the main thread. Each turn of the loop resumes the fiber. When the
-  program waits on a window with nothing to return, the host suspends the
-  fiber until the next turn. When the program's entry returns, the process
-  exits with its status. A program that links no window host runs on the main
-  thread as it does on every other target. On Android, hlwindow's
-  `android_main` calls the `xwindow_main` that ash defines, and the program
-  runs on the activity's thread. When the program's entry returns,
-  `xwindow_main` returns, and the host then finishes the activity. Android can
-  call `android_main` again in the same process, and the runtime cannot start a
-  second time. In that case the process exits, and Android starts the activity
-  again in a new process. `Sys.exit` also ends the process, so Android starts an
-  activity that is in front again. To quit an app, return from the entry.
+  loop. When the program links a window host such as hlwindow, `main` therefore
+  hands the program to the loop of that host, `xwindow_run_turns`. The program
+  becomes a fiber on the main thread, and each turn of the loop resumes the
+  fiber. When the program waits on a window and has nothing to return, the host
+  suspends the fiber until the next turn. When the entry of the program returns,
+  the process exits with its status. A program that links no window host runs on
+  the main thread, as it does on every other target.
+- On Android, the `android_main` of hlwindow calls the `xwindow_main` that ash
+  defines, and the program runs on the thread of the activity. When the entry of
+  the program returns, `xwindow_main` returns, and the host then finishes the
+  activity. Android can call `android_main` again in the same process, but the
+  runtime cannot start a second time. In that case the process exits, and
+  Android starts the activity again in a new process. `Sys.exit` also ends the
+  process, and Android then starts the activity that is in front again. To quit
+  an app, return from the entry.
 - ash writes an executable, which runs under `xcrun simctl spawn` and
-  `adb shell`, or an Android shared library (below). It does not write an app
-  bundle or an APK. A UIKit app needs a bundle: put the executable and an
-  `Info.plist` in a `.app` directory and install it with
-  `xcrun simctl install`.
+  `adb shell`, or an Android shared library (described in the next item). It
+  does not write an app bundle or an APK. A UIKit app needs a bundle. Put the
+  executable and an `Info.plist` in a `.app` directory, and install the
+  directory with `xcrun simctl install`.
 - An Android app loads a shared library, not an executable. For an Android
   target, give `--build` a name that ends in `.so`:
 
@@ -306,19 +328,21 @@ build one (below) and put it there or name it with `--runtime`.
   that Android looks up: `ANativeActivity_*`, `JNI_On*` and `Java_*`. If it
   exports none of them, the build fails. ash links `liblog` and `libandroid`.
   Name other system libraries in `ASH_LINK_ARGS`. If your host uses
-  `android-activity`, set `ASH_ANDROID_API=26`. The crate calls a function from
-  API level 26. At the default level, 24, the link fails. For a `NativeActivity`
-  app, put the file in the APK as `lib/<abi>/libmain.so` and name it `main` in
-  the manifest.
-- Build a runtime per target with
-  `cargo build --release -p ash_std --target aarch64-apple-ios-sim`, and for
-  Android with `cargo rustc -p ash_std --target aarch64-linux-android
-  --release --crate-type staticlib`, because the library's shared build would
-  need the NDK as cargo's linker. The headers come from the same SDK.
+  `android-activity`, set `ASH_ANDROID_API=26`, because the crate calls a
+  function from API level 26. At the default level, 24, the link fails. For a
+  `NativeActivity` app, put the file in the APK as `lib/<abi>/libmain.so` and
+  name it `main` in the manifest.
+- Build a runtime for each target. For iOS, run
+  `cargo build --release -p ash_std --target aarch64-apple-ios-sim`. For
+  Android, run
+  `cargo rustc -p ash_std --target aarch64-linux-android --release --crate-type staticlib`,
+  because building `ash_std` as a shared library needs the NDK as the linker of
+  cargo. The C headers for the build come from the same SDK.
 
 ### Android app with hot reload
 
-For an Android target, `--dev` builds a library for development. It holds the
+For an Android target, `--dev` builds a library for development. Unlike
+`--build`, it does not compile your program ahead of time. The library holds the
 ash VM and your program as bytecode, so the app that runs can take a new version
 of the program.
 
@@ -326,16 +350,17 @@ of the program.
 ash --dev --target aarch64-linux-android --native-lib libhost.a app.hl
 ```
 
-The command writes `libmain.so`, or the file that `--build` names. The window
-host and your native libraries are the same as for a compiled app. The library
-is linked for API level 26, which `ASH_ANDROID_API` changes. The build compiles
-no code of your program, so it costs only the link. The program runs on the
-interpreter and the Cranelift compiler, which makes it slower than a compiled
-app. Use a compiled app for a release.
+The command writes `libmain.so`, or the file that you name with `--build`. The
+window host and your native libraries are the same as for a compiled app. ash
+links the library for API level 26, and `ASH_ANDROID_API` changes the level. The
+build compiles no code of your program, so it costs only the link. The program
+runs on the interpreter and the Cranelift compiler, which makes it slower than a
+compiled app. Use a compiled app for a release.
 
 The build links the VM library, `libash_vm.a`. ash looks for it in
-`<ash directory>/<triple>/`, and `--runtime` names another file. The targets are
-`aarch64-linux-android` and `x86_64-linux-android`.
+`<ash directory>/<triple>/`, and `--runtime` names another file. The release
+bundles it there for each target. The targets are `aarch64-linux-android` and
+`x86_64-linux-android`.
 
 To build the VM library from source, name the NDK compiler as the linker for
 this one command. `$NDK` is the NDK folder, and the folder under `prebuilt` is
@@ -359,12 +384,13 @@ The rules for what can reload are the desktop ones, in
 [Hot reload](debugging.md#hot-reload). If a change cannot load, the app prints
 `[hot-reload] reload refused:` and the reason on stderr.
 
-A restarted app runs the last program that it received. To run a change that was
-refused, write the file and restart the app. If you install an app with a
-different program, that program replaces the file. If a received program stops
-the app at start, install such an app, or clear the data of the app. If the new
-app holds the same program as the old one, for example after you undo a change,
-the received file stays.
+A restarted app runs the last program that it received. The received program
+stays in place until you install an app that carries a different program from
+the app before it. The new program then replaces the received one. To run a
+change that was refused, write the file and restart the app. If a received
+program stops the app at start, install an app with a different program, or
+clear the data of the app. An app that carries the same program as the app
+before it, for example after you undo a change, keeps the received program.
 
 A new version of the program can call each primitive of the libraries in the
 app. If the program calls a primitive of a library that the app does not link,
@@ -398,28 +424,30 @@ while an app runs, and the Cranelift compiler of the VM does that.
 
 ## Native libraries on a desktop
 
-A desktop program that names an HDLL loads it when the program runs, and it
-takes the shared runtime. To ship one executable instead, pass each library as
+When a desktop program names an HDLL, the program loads it at run time and takes
+the shared runtime. To ship one executable instead, pass each library as
 `--native-lib libfoo.a` (repeatable):
 
 ```sh
 ash --build app --native-lib libgreeter.a app.hl
 ```
 
-If the archives define a primitive of every library the program names, ash
-links the whole archive into the program and uses the static runtime. The
-program finds each primitive through the library's `hlp_<name>` entry, as on a
-phone. No `.hdll` and no `libhl` sit beside the executable.
+Each library that the program names needs at least one primitive that an archive
+defines. If that holds for every library, ash links the whole archive into the
+program and uses the static runtime. The program finds each primitive through
+the library's `hlp_<name>` entry, as on a phone. No `.hdll` and no `libhl` sit
+beside the executable.
 
 - A library that no archive defines a primitive for stays an HDLL. In that
   case ash keeps the shared runtime and ignores the archives.
 - If an archive lacks a primitive that the program names, calling it raises an
   error. A program that never calls it runs normally.
-- A Rust static library is merged first, exactly as on a phone. On Linux this
-  needs `llvm-objcopy` or `objcopy` on the search path.
-- Windows keeps loading HDLLs.
+- A Rust static library is merged first, as on a phone. On Linux this needs
+  `llvm-objcopy` or `objcopy` on the search path.
+- On Windows, the program loads its HDLLs, and `--native-lib` does not replace
+  them.
 
-## The other macOS architecture
+## Cross-building between macOS architectures
 
 A Mac links for either macOS architecture with Apple's linker. The macOS
 tarballs carry the runtime for the other architecture beside the binary, so
@@ -429,9 +457,9 @@ this needs no other flag:
 ash --build app --target x86_64-apple-darwin app.hl
 ```
 
-On an arm64 Mac the tarball holds `x86_64-apple-darwin/libash_std.a`. On an
-Intel Mac it holds `aarch64-apple-darwin/libash_std.a`. A source build has
-neither. Build the runtime with
+The tarball for an arm64 Mac holds `x86_64-apple-darwin/libash_std.a`, and the
+tarball for an Intel Mac holds `aarch64-apple-darwin/libash_std.a`. A source
+build has neither. Build the runtime with
 `cargo build --release -p ash_std --target x86_64-apple-darwin`, and put it
 there or name it with `--runtime`. Pass `--native-lib` archives built for the
 same architecture as the program.
@@ -443,60 +471,64 @@ ash --build game.wasm --target wasm32-wasip1 game.hl
 ```
 
 ash needs no external toolchain. The linker is `crates/ash_wasm_link`, and the
-libc it links against was joined into the runtime object when ash was built; the
-command above works with `PATH` unset. The one thing it looks for is that
-runtime object, `ash_runtime.o`, in a directory named for the target beside
-`ash`, then the usual library directories; `--runtime` or `ASH_RUNTIME` names
-it.
+build of ash joined the libc that it links against into the runtime object. The
+command above works with `PATH` unset. ash looks for one file, the runtime
+object `ash_runtime.o`. It looks in a directory that is named for the target and
+sits beside `ash`, and then in the usual library directories. `--runtime` or
+`ASH_RUNTIME` names the file directly.
 
-**The result is a library, not a command.** It exports `main` and
-`ash_module_init` and imports what only a host can provide: WASI, fiber
-suspension, sockets. A wasm module cannot switch its own stacks, so an ash
-program is suspended by whoever embeds it. [wasm/README.md](wasm/README.md)
-has the hosts and the import contract.
+The result is a library, not a command. It exports `main` and `ash_module_init`.
+It imports what only a host can provide: WASI, fiber suspension and sockets. A
+wasm module cannot switch its own stacks, so whatever embeds an ash program
+suspends it. [wasm/README.md](wasm/README.md) describes the hosts and the import
+contract.
 
-**Only reachable code is emitted.** Functions nothing calls are dropped —
-about a third of a module. Reachability is generous: all data is kept, so any
-function survives if its address is written anywhere, because compiled code
-calls most of the runtime through tables built in data. Debug sections are
-dropped.
+ash emits only reachable code. It drops the functions that nothing calls, which
+is about a third of a module. The reachability test is generous. ash keeps all
+data. Compiled code calls most of the runtime through tables built in data, so
+any function whose address is written anywhere survives. ash also drops the
+debug sections.
 
-**A static library is linked the way a native linker links one.** `--native-lib`
-takes wasm objects and `ar` archives of them, such as a Rust `staticlib` built for
-`wasm32-wasip1` or `wasm32-wasip1-threads`. From an archive ash links only the
-members the program needs: a member joins when something already linked refers to a
-symbol that nothing linked defines, and the members it brings are searched in turn
-for the symbols they refer to. The build output says how many members each archive
-contributed.
+ash links a static library the way a native linker does. `--native-lib` takes
+wasm objects and `ar` archives of them, such as a Rust `staticlib` built for
+`wasm32-wasip1` or `wasm32-wasip1-threads`. From an archive, ash links only the
+members that the program needs. A member joins as soon as something already
+linked refers to a symbol that nothing linked defines. ash then searches the
+members that joined for the symbols that they refer to. The build output says
+how many members each archive contributed.
 
-A Rust library carries its own `std`, so a member can define a name the runtime
-already defines, such as `rust_eh_personality` or `errno`. The earlier definition
-wins, and the member's code uses it: the runtime's definition if it has one,
-otherwise the first archive's. The build output lists the names dropped this way.
-Two plain objects that define one name are an error; only an archive's definitions
-give way.
+A Rust library carries its own `std`. A member can therefore define a name that
+the runtime already defines, such as `rust_eh_personality` or `errno`. The
+earlier definition wins, and the code of the member uses it. If the runtime
+defines the name, the definition in the runtime wins. Otherwise the definition
+in the first archive wins. The build output lists the names dropped this way.
+Two plain objects that define one name are an error. Only the definitions in an
+archive give way.
 
-If a member refers to a function that nothing defines and no host supplies, such as
-`chdir` from `std`, the link turns the reference into a call that traps. A program
-that never calls it is unaffected. The imports a host supplies are listed in
-[wasm/host-abi.md](wasm/host-abi.md), and they stay imports. When a member joins the
-link, the module imports only what reachable code uses, so a member's unused
-functions add no imports. An archive that contributes no member changes nothing in
-the output. A position-independent library also works: it reads a function's address
-from a wasm global, and the linker gives that function a table slot and sets the
-global to it.
+A member can refer to a function that nothing defines and no host supplies, such
+as `chdir` from `std`. The link turns that reference into a call that traps. A
+program that never calls the function is not affected.
+[wasm/host-abi.md](wasm/host-abi.md) lists the imports that a host supplies, and
+they stay imports. When a member joins the link, the module imports only what
+reachable code uses, so the unused functions of a member add no imports. An
+archive that contributes no member changes nothing in the output. A
+position-independent library also works. It reads the address of a function from
+a wasm global. The linker gives that function a table slot and sets the global
+to it.
 
-A program finds a library's primitives the way it finds an HDLL's. Each primitive a
-library defines has an entry `hlp_<name>`. The entry takes a pointer to a string
-pointer, stores the primitive's signature through it, and returns the function. When
-an archive defines that entry for a primitive the program calls, the program calls
-the entry once at start-up and stores the function in a data word, the primitive's
-slot, that every call goes through. No `.wasm` side module has to sit beside the
-output, and the build prints no warning about a missing one. If no archive defines a
-primitive, the program looks for it in the side modules the host loads at run time
+A program finds the primitives of a library the way it finds those of an HDLL.
+Each primitive that a library defines has an entry `hlp_<name>`. The entry takes
+a pointer to a string pointer, stores the signature of the primitive through it,
+and returns the function. When an archive defines that entry for a primitive
+that the program calls, the program calls the entry once at start-up. It stores
+the function in a data word, the slot of the primitive, and every call goes
+through that slot. No `.wasm` side module has to sit beside the output, and the
+build prints no warning about a missing one. If no archive defines a primitive,
+the program looks for it in the side modules that the host loads at run time
 ([wasm/hdlls.md](wasm/hdlls.md)).
 
-Building the runtime object for the target, when working from source:
+To build the runtime object for `wasm32-wasip1` from source, run these commands
+in the root of the ash repository:
 
 ```sh
 cargo build --release -p ash_std --target wasm32-wasip1

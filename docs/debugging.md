@@ -95,8 +95,8 @@ taken as separate events:
 | `ASH_LIBHL` | `system` or `embedded`: which runtime library to load |
 | `ASH_JIT_REGION_MB` | Windows x86-64: JIT code region size (default 512) |
 
-Build-time dials — shards, IR dumps, the optimiser pipeline — are in
-[aot.md](aot.md#dials).
+Build-time options (shards, IR dumps and the optimizer pipeline) are in
+[aot.md](aot.md#build-variables-and-flags).
 
 `ASH_GC_STRESS=1` does not scale with the workload and it disables the TLAB,
 so it changes the allocation path as well as the collection frequency. For

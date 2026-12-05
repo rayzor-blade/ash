@@ -238,7 +238,7 @@ backends out, because their instruction tables are a third of the binary. The
 `-dev` tarballs and the `--dev` option are unrelated.
 
 ```
-ASH_DEV=1 curl -fsSL https://ash.rayzor.tech/install.sh | sh
+curl -fsSL https://ash.rayzor.tech/install.sh | ASH_DEV=1 sh
 ash --emit-aot game.o --target mips64el-unknown-linux-gnuabi64 game.hl
 ```
 

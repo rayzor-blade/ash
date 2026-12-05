@@ -6,9 +6,9 @@
 //! archive is a separate step (`cargo build --release -p ash_std --target T`).
 #![cfg(feature = "llvm")]
 mod common;
-use common::{ash_cli_bin, render_output, repo_root, run_with_timeout, tests_dir};
+use common::{ash_cli_bin, macho_platform, render_output, repo_root, run_with_timeout, tests_dir};
 #[cfg(target_os = "macos")]
-use common::{c_archive, macho_platform};
+use common::c_archive;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;

@@ -10,6 +10,7 @@
 use std::cell::Cell;
 use std::ffi::c_void;
 use std::ptr;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// The compiled program's entry: its exit status.
 type Entry = unsafe extern "C" fn() -> i64;
@@ -27,6 +28,24 @@ struct Program {
     status: i64,
     /// The host asked for the next turn since the turn began.
     asked: bool,
+}
+
+/// The program fiber's stack in bytes; 0 is the size of any other fiber.
+static PROGRAM_STACK: AtomicUsize = AtomicUsize::new(0);
+
+/// The stack the program's fiber is built on.
+pub(super) fn stack_size() -> usize {
+    match PROGRAM_STACK.load(Ordering::Relaxed) {
+        0 => super::installed_fiber_stack_size(),
+        bytes => bytes,
+    }
+}
+
+/// Size the stack of the program's fiber, which `hlp_host_run_program` builds.
+/// A program that the interpreter runs needs far more than a compiled one.
+#[unsafe(no_mangle)]
+pub extern "C" fn hlp_host_set_program_stack(bytes: usize) {
+    PROGRAM_STACK.store(bytes, Ordering::Relaxed);
 }
 
 thread_local! {

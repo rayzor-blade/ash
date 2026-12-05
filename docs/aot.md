@@ -370,6 +370,32 @@ A new version of the program can call each primitive of the libraries in the
 app. If the program calls a primitive of a library that the app does not link,
 the call raises an error.
 
+### iOS simulator app with hot reload
+
+`--dev` also builds a development app for the iOS simulator. The output is an
+executable that holds the ash VM and your program as bytecode, as the Android
+library does. As described above, you put the executable in an app bundle
+yourself.
+
+```sh
+ash --dev --target aarch64-apple-ios-sim --native-lib libhost.a app.hl
+```
+
+The command writes `main`, or the file that you name with `--build`. The targets
+are `aarch64-apple-ios-sim` and `x86_64-apple-ios`. The window host and your
+native libraries are the same as for a compiled app. The VM runs the program
+under the loop of the host, as a compiled app does. The VM library,
+`libash_vm.a`, is in the macOS archive beside the runtime of each simulator
+target.
+
+At start, the app writes your program to `Library/.ash/main.hl` in its data
+container. `Sys.programPath()` returns that path. The steps to reload the
+program, the rules for what can reload, and what a restarted app runs are the
+same as for Android.
+
+`--dev` does not build an app for an iOS device. A device cannot create code
+while an app runs, and the Cranelift compiler of the VM does that.
+
 ## Native libraries on a desktop
 
 A desktop program that names an HDLL loads it when the program runs, and it

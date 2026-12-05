@@ -1,6 +1,7 @@
-//! `ash --dev` for Android: an app's library that carries the VM and the
-//! program as bytecode, in place of compiled code, so that the running app can
-//! take a new version of the program.
+//! `ash --dev`: an app that carries the VM and the program as bytecode, in
+//! place of compiled code, so that the running app can take a new version of
+//! the program. On Android it is the library the activity loads; on the iOS
+//! simulator it is the executable.
 //!
 //! The link is the VM library (`libash_vm.a`), the app's own libraries, and one
 //! object made here, which holds the program and the table of primitives the
@@ -18,7 +19,7 @@ use crate::bytecode::{BytecodeDecoder, DecodedBytecode};
 pub struct AppRequest<'a> {
     /// The program, compiled to bytecode.
     pub file: &'a Path,
-    /// The library to write, named `.so`.
+    /// What to write: a library named `.so` for Android, an executable for iOS.
     pub out: &'a Path,
     pub triple: &'a str,
     /// The VM library; `None` looks for it beside `ash`.
@@ -29,8 +30,14 @@ pub struct AppRequest<'a> {
     pub quiet: bool,
 }
 
-/// The targets the VM compiles for: Android on a processor Cranelift supports.
-const TARGETS: [&str; 2] = ["aarch64-linux-android", "x86_64-linux-android"];
+/// The targets the VM compiles for: Android and the iOS simulator, on a
+/// processor Cranelift supports.
+const TARGETS: [&str; 4] = [
+    "aarch64-linux-android",
+    "x86_64-linux-android",
+    "aarch64-apple-ios-sim",
+    "x86_64-apple-ios",
+];
 
 /// The Android API level a development app is linked for: window hosts built on
 /// the android-activity crate call a function Android added in it.
@@ -40,13 +47,22 @@ pub fn build(request: &AppRequest<'_>) -> Result<()> {
     let AppRequest {
         file, out, triple, ..
     } = *request;
-    if !TARGETS.contains(&triple) {
+    if triple == "aarch64-apple-ios" {
         bail!(
-            "--dev makes an app library for {}, not {triple}",
-            TARGETS.join(" or ")
+            "--dev does not make an app for an iOS device yet: a device cannot create code \
+             while the app runs, which the VM's compiler does. Use aarch64-apple-ios-sim or \
+             x86_64-apple-ios for the simulator"
         );
     }
-    if out.extension().is_none_or(|e| e != "so") {
+    if !TARGETS.contains(&triple) {
+        bail!(
+            "--dev makes an app for {}, not {triple}",
+            TARGETS.join(", ")
+        );
+    }
+    let os = super::mobile_sdk::os(triple).ok_or_else(|| anyhow!("{triple} is not a phone"))?;
+    let android_api = (os == "android").then_some(API);
+    if os == "android" && out.extension().is_none_or(|e| e != "so") {
         bail!(
             "--dev makes an app library, so name the output libmain.so rather than {}",
             out.display()
@@ -63,9 +79,9 @@ pub fn build(request: &AppRequest<'_>) -> Result<()> {
     let dir = scratch.path();
     std::fs::copy(file, dir.join("program.hl"))
         .with_context(|| format!("reading {}", file.display()))?;
-    std::fs::write(dir.join("app.c"), source(&primitives))?;
+    std::fs::write(dir.join("app.c"), source(os, &primitives))?;
     let object = dir.join("app.o");
-    let (compiler, args) = super::aot_link::compiler(triple, Some(API))?;
+    let (compiler, args) = super::aot_link::compiler(triple, android_api)?;
     let compiled = Command::new(&compiler)
         .args(&args)
         .args(["-c", "-fPIC", "app.c", "-o"])
@@ -93,7 +109,7 @@ pub fn build(request: &AppRequest<'_>) -> Result<()> {
         false,
         request.quiet,
         &primitives,
-        Some(API),
+        android_api,
     )
 }
 
@@ -138,7 +154,7 @@ fn is_identifier(name: &str) -> bool {
 
 /// The C source of the app's object. The references are weak, so a primitive no
 /// library defines is a null row the VM skips.
-fn source(primitives: &[String]) -> String {
+fn source(os: &str, primitives: &[String]) -> String {
     let declarations: String = primitives
         .iter()
         .map(|name| format!("extern void {name}(void) __attribute__((weak));\n"))
@@ -147,45 +163,115 @@ fn source(primitives: &[String]) -> String {
         .iter()
         .map(|name| format!("    {{\"{name}\", {name}}},\n"))
         .collect();
-    format!(
+    let table = format!(
         "{declarations}\n\
          const struct {{ const char *name; void (*resolver)(void); }} ash_app_natives[] = {{\n\
          {rows}    {{0, 0}},\n\
-         }};\n\n\
-         __asm__(\".section .rodata.ash_app,\\\"a\\\"\\n\"\n\
+         }};\n"
+    );
+    format!("{table}\n{}", program_and_host(os))
+}
+
+/// The program's bytes between two symbols, and on iOS the window host's loop,
+/// which the VM runs the program under.
+fn program_and_host(os: &str) -> &'static str {
+    if os == "ios" {
+        // Mach-O prefixes C names with an underscore. The end of the program
+        // is an alternate entry, so that the linker keeps it in the same piece
+        // as the program's start.
+        "extern int xwindow_run_turns(int (*)(void *), void *) __attribute__((weak));\n\
+         extern void xwindow_set_turn_yield(void (*)(void)) __attribute__((weak));\n\
+         const struct { void *run_turns; void *set_yield; } ash_app_host = {\n\
+         \x20   (void *)xwindow_run_turns, (void *)xwindow_set_turn_yield,\n\
+         };\n\n\
+         __asm__(\".section __DATA,__ash_app\\n\"\n\
+         \x20       \".p2align 4\\n\"\n\
+         \x20       \".globl _ash_app_program\\n\"\n\
+         \x20       \".globl _ash_app_program_end\\n\"\n\
+         \x20       \".alt_entry _ash_app_program_end\\n\"\n\
+         \x20       \"_ash_app_program:\\n\"\n\
+         \x20       \".incbin \\\"program.hl\\\"\\n\"\n\
+         \x20       \"_ash_app_program_end:\\n\"\n\
+         \x20       \".text\\n\");\n"
+    } else {
+        "__asm__(\".section .rodata.ash_app,\\\"a\\\"\\n\"\n\
          \x20       \".global ash_app_program\\n\"\n\
          \x20       \".global ash_app_program_end\\n\"\n\
          \x20       \"ash_app_program:\\n\"\n\
          \x20       \".incbin \\\"program.hl\\\"\\n\"\n\
          \x20       \"ash_app_program_end:\\n\"\n\
          \x20       \".previous\\n\");\n"
-    )
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn the_object_lists_each_primitive_and_ends_the_table() {
-        let source = source(&["hlp_toy_one".to_string(), "hlp_toy_two".to_string()]);
-        assert!(source.contains("extern void hlp_toy_one(void) __attribute__((weak));"));
-        assert!(source.contains("{\"hlp_toy_two\", hlp_toy_two},\n    {0, 0},"));
-        assert!(source.contains(".incbin \\\"program.hl\\\""));
-    }
-
-    #[test]
-    fn only_android_targets_cranelift_supports_make_an_app_library() {
-        let request = AppRequest {
+    fn request<'a>(triple: &'a str, out: &'a str) -> AppRequest<'a> {
+        AppRequest {
             file: Path::new("main.hl"),
-            out: Path::new("libmain.so"),
-            triple: "armv7-linux-androideabi",
+            out: Path::new(out),
+            triple,
             vm: None,
             native_libs: &[],
             abi_version: 1,
             quiet: true,
-        };
-        let refused = build(&request).unwrap_err().to_string();
+        }
+    }
+
+    #[test]
+    fn the_object_lists_each_primitive_and_ends_the_table() {
+        let source = source(
+            "android",
+            &["hlp_toy_one".to_string(), "hlp_toy_two".to_string()],
+        );
+        assert!(source.contains("extern void hlp_toy_one(void) __attribute__((weak));"));
+        assert!(source.contains("{\"hlp_toy_two\", hlp_toy_two},\n    {0, 0},"));
+        assert!(source.contains(".incbin \\\"program.hl\\\""));
+        assert!(!source.contains("ash_app_host"));
+    }
+
+    #[test]
+    fn an_ios_object_names_its_symbols_for_mach_o_and_carries_the_hosts_loop() {
+        let source = source("ios", &["hlp_toy_one".to_string()]);
+        assert!(source.contains("\"_ash_app_program:"), "{source}");
+        assert!(
+            source.contains(".alt_entry _ash_app_program_end"),
+            "{source}"
+        );
+        assert!(source.contains("(void *)xwindow_run_turns"), "{source}");
+        assert!(source.contains("{\"hlp_toy_one\", hlp_toy_one},\n    {0, 0},"));
+    }
+
+    #[test]
+    fn only_targets_the_vm_compiles_for_make_an_app() {
+        let refused = build(&request("armv7-linux-androideabi", "libmain.so"))
+            .unwrap_err()
+            .to_string();
         assert!(refused.contains("aarch64-linux-android"), "{refused}");
+        assert!(refused.contains("aarch64-apple-ios-sim"), "{refused}");
+    }
+
+    #[test]
+    fn an_ios_device_is_refused_for_the_code_it_cannot_create() {
+        let refused = build(&request("aarch64-apple-ios", "main"))
+            .unwrap_err()
+            .to_string();
+        assert!(refused.contains("device cannot create code"), "{refused}");
+        assert!(refused.contains("aarch64-apple-ios-sim"), "{refused}");
+    }
+
+    #[test]
+    fn an_android_app_is_a_library_and_an_ios_app_is_not() {
+        let refused = build(&request("aarch64-linux-android", "main"))
+            .unwrap_err()
+            .to_string();
+        assert!(refused.contains("libmain.so"), "{refused}");
+        // An iOS name has no extension to get wrong: the build goes on to look
+        // for the VM library.
+        let missing = build(&request("aarch64-apple-ios-sim", "main"));
+        let refused = missing.unwrap_err().to_string();
+        assert!(!refused.contains("libmain.so"), "{refused}");
     }
 }

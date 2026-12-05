@@ -7,6 +7,8 @@
 #![cfg(feature = "llvm")]
 mod common;
 use common::{ash_cli_bin, render_output, repo_root, run_with_timeout, tests_dir};
+#[cfg(target_os = "macos")]
+use common::{c_archive, macho_platform};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
@@ -63,23 +65,6 @@ fn build_program(
     }
 }
 
-/// The platform recorded in a 64-bit Mach-O's `LC_BUILD_VERSION`.
-fn macho_platform(bytes: &[u8]) -> Option<u32> {
-    let word = |at: usize| Some(u32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?));
-    if word(0)? != 0xfeed_facf {
-        return None;
-    }
-    let mut at = 32;
-    for _ in 0..word(16)? {
-        let (cmd, size) = (word(at)?, word(at + 4)? as usize);
-        if cmd == 0x32 {
-            return word(at + 8);
-        }
-        at += size;
-    }
-    None
-}
-
 /// Each iOS target links and records the platform it is for: the device is a
 /// different output from either simulator.
 #[cfg(target_os = "macos")]
@@ -105,35 +90,6 @@ fn an_ios_program_links_and_says_which_platform_it_is_for() {
         let bytes = std::fs::read(&out).unwrap();
         assert_eq!(macho_platform(&bytes), Some(platform), "{triple}");
     }
-}
-
-/// `static_native/<name>.c`, compiled for the iOS simulator and archived.
-#[cfg(target_os = "macos")]
-fn c_archive(dir: &Path, name: &str) -> Option<PathBuf> {
-    let xcrun = |args: &[&str]| {
-        let out = Command::new("xcrun").args(args).output().ok()?;
-        out.status.success().then_some(out)
-    };
-    let sdk = xcrun(&["--sdk", "iphonesimulator", "--show-sdk-path"])?;
-    let sdk = String::from_utf8_lossy(&sdk.stdout).trim().to_string();
-    let object = dir.join(format!("{name}.o"));
-    let archive = dir.join(format!("lib{name}.a"));
-    let source = tests_dir().join(format!("static_native/{name}.c"));
-    xcrun(&[
-        "--sdk",
-        "iphonesimulator",
-        "clang",
-        "-target",
-        "arm64-apple-ios14.0-simulator",
-        "-isysroot",
-        &sdk,
-        "-c",
-        source.to_str()?,
-        "-o",
-        object.to_str()?,
-    ])?;
-    xcrun(&["ar", "rcs", archive.to_str()?, object.to_str()?])?;
-    Some(archive)
 }
 
 /// A phone app cannot open an HDLL, so the natives it calls come from the

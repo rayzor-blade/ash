@@ -262,11 +262,14 @@ struct Cli {
     #[arg(long, default_value_t = false)]
     hot_reload: bool,
 
-    /// Build an Android app for development: a library that carries the VM and
-    /// the program as bytecode, so the running app can reload the program.
+    /// Build an app for development: it carries the VM and the program as
+    /// bytecode, so the running app can reload the program.
     ///
-    /// Writes libmain.so, or the file `--build` names. `--runtime` names the
-    /// VM library to link in place of the one beside `ash`.
+    /// The targets are aarch64-linux-android and x86_64-linux-android, which
+    /// make a library, and aarch64-apple-ios-sim and x86_64-apple-ios, the iOS
+    /// simulator, which make an executable. Writes libmain.so for Android and
+    /// main for iOS, or the file `--build` names. `--runtime` names the VM
+    /// library to link in place of the one beside `ash`.
     #[arg(long, requires = "target", conflicts_with_all = ["emit_aot", "pgo", "allow_refused"])]
     dev: bool,
 
@@ -1540,7 +1543,10 @@ fn run() -> Result<()> {
     #[cfg(feature = "llvm")]
     if cli.dev {
         let triple = cli.target.as_deref().expect("--dev requires --target");
-        let out = cli.build.clone().unwrap_or_else(|| "libmain.so".into());
+        let out = cli.build.clone().unwrap_or_else(|| {
+            let name = if triple.contains("apple-ios") { "main" } else { "libmain.so" };
+            name.into()
+        });
         return ash_core::llvm::app_library::build(&ash_core::llvm::app_library::AppRequest {
             file: &hl_path,
             out: &out,

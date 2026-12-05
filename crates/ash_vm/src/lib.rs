@@ -2,9 +2,10 @@
 //! interpreter and the Cranelift tier, with hot reload on: after the file
 //! changes, `hl.Api.checkReload()` loads it into the running program.
 //!
-//! On Android the library is the app: it defines the `xwindow_main` that the
-//! window host calls, and `ash --dev` links it with the host, the app's native
-//! libraries and the program.
+//! The library is the app: `ash --dev` links it with the window host, the app's
+//! native libraries and the program. On Android it defines the `xwindow_main`
+//! that the host calls. On iOS it defines `main`, which gives the program to
+//! the host's loop.
 
 use anyhow::{Result, anyhow};
 use ash_core::bytecode::BytecodeDecoder;
@@ -13,8 +14,14 @@ use ash_interp::interpreter::{HLInterpreter, TierPreset, TieredConfig};
 use std::path::Path;
 use std::sync::Arc;
 
+#[cfg(any(target_os = "android", target_os = "ios"))]
+mod app;
+
 #[cfg(target_os = "android")]
 mod android;
+
+#[cfg(target_os = "ios")]
+mod ios;
 
 pub use ash_core::native_lib::register_linked_natives;
 

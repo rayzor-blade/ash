@@ -45,6 +45,11 @@ fn pin_libclang() {
 #[path = "../../std/build_ndk.rs"]
 mod ndk;
 
+/// An iOS target's headers are Xcode's.
+#[allow(dead_code)]
+#[path = "../../std/build_apple.rs"]
+mod apple;
+
 fn generate_hl_bindings(out_dir: &Path) {
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
     let wrapper = manifest_dir.join("../../std/wrapper.h");
@@ -74,6 +79,9 @@ fn generate_hl_bindings(out_dir: &Path) {
     .any(|name| env::var_os(name).is_some());
     if target.contains("android") && !named {
         builder = builder.clang_args(ndk::android_clang_args(&target));
+    }
+    if target.contains("apple-ios") && !named {
+        builder = builder.clang_args(apple::ios_clang_args(&target));
     }
 
     let bindings = builder

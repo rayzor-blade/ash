@@ -5,6 +5,10 @@ use std::path::{Path, PathBuf};
 #[path = "build_ndk.rs"]
 mod ndk;
 
+#[allow(dead_code)]
+#[path = "build_apple.rs"]
+mod apple;
+
 /// Pin bindgen to the same LLVM the crate graph already requires.
 ///
 /// bindgen loads whatever `libclang` clang-sys finds first, and clang-sys
@@ -133,56 +137,6 @@ fn sysroot_beside(compiler: &Path, triple: &str) -> Option<String> {
         .then(|| sysroot.display().to_string())
 }
 
-/// The clang arguments for an iOS target: Xcode's SDK for the device or the
-/// simulator, whichever the triple is. `-sim` is Rust's name for the arm64
-/// simulator, which clang spells `-simulator`; `x86_64-apple-ios` has only
-/// ever been a simulator.
-fn ios_clang_args(target: &str) -> Vec<String> {
-    let arch = if target.starts_with("x86_64") { "x86_64" } else { "arm64" };
-    let simulator = target.ends_with("-sim") || arch == "x86_64";
-    let (sdk, clang) = if simulator {
-        ("iphonesimulator", format!("{arch}-apple-ios-simulator"))
-    } else {
-        ("iphoneos", format!("{arch}-apple-ios"))
-    };
-    let path = std::process::Command::new("xcrun")
-        .args(["--sdk", sdk, "--show-sdk-path"])
-        .output()
-        .ok()
-        .filter(|o| o.status.success())
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-        .filter(|p| !p.is_empty())
-        .unwrap_or_else(|| {
-            panic!(
-                "building ash_std for {target} needs the iOS SDK, and `xcrun --sdk {sdk} \
-                 --show-sdk-path` found none. Install Xcode and select it with \
-                 `sudo xcode-select -s /Applications/Xcode.app`"
-            )
-        });
-    vec![format!("--target={clang}"), format!("--sysroot={path}")]
-}
-
-/// The clang arguments for a macOS target built from a Mac of the other
-/// architecture: Xcode's macOS SDK, whichever architecture the triple names.
-fn macos_clang_args(target: &str) -> Vec<String> {
-    let arch = if target.starts_with("x86_64") { "x86_64" } else { "arm64" };
-    let path = std::process::Command::new("xcrun")
-        .args(["--sdk", "macosx", "--show-sdk-path"])
-        .output()
-        .ok()
-        .filter(|o| o.status.success())
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-        .filter(|p| !p.is_empty())
-        .unwrap_or_else(|| {
-            panic!(
-                "building ash_std for {target} needs the macOS SDK, and `xcrun --sdk macosx \
-                 --show-sdk-path` found none. Install Xcode and select it with \
-                 `sudo xcode-select -s /Applications/Xcode.app`"
-            )
-        });
-    vec![format!("--target={arch}-apple-darwin"), format!("--sysroot={path}")]
-}
-
 /// The clang arguments bindgen needs to read a C header written for a machine
 /// that is not this one.
 ///
@@ -253,10 +207,10 @@ fn cross_clang_args(target: &str, host: &str) -> Vec<String> {
     // A mobile target's headers are in the SDK its platform's tools install,
     // and those tools say where.
     if target.contains("apple-ios") {
-        return ios_clang_args(target);
+        return apple::ios_clang_args(target);
     }
     if target.contains("apple-darwin") {
-        return macos_clang_args(target);
+        return apple::macos_clang_args(target);
     }
     if target.contains("android") {
         return ndk::android_clang_args(target);

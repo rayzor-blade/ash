@@ -1027,6 +1027,164 @@ mod data_size_tests {
     }
 }
 
+/// The name of the field at byte `offset` of an object, structure or virtual
+/// type, or null. `*ft` receives that field's type. A field inside a packed
+/// structure answers `outer.inner`, a fresh string.
+///
+/// DEFINE_PRIM(_BYTES, type_get_field, _TYPE _I32 _REF(_TYPE)).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hlp_type_get_field(
+    t: *mut hl_type,
+    offset: i32,
+    ft: *mut *mut hl_type,
+) -> *mut vbyte {
+    unsafe {
+        if !ft.is_null() {
+            *ft = ptr::null_mut();
+        }
+        if t.is_null() {
+            return ptr::null_mut();
+        }
+        match (*t).kind {
+            hl::hl_type_kind_HOBJ | hl::hl_type_kind_HSTRUCT => {
+                let rt = crate::obj::hlp_get_obj_rt(t);
+                if rt.is_null() {
+                    return ptr::null_mut();
+                }
+                for i in 0..(*rt).nfields {
+                    let field = crate::obj::hlp_obj_field_fetch(t, i);
+                    if field.is_null() {
+                        continue;
+                    }
+                    let position = *(*rt).fields_indexes.add(i as usize);
+                    let field_type = (*field).t;
+                    if (*field_type).kind == hl::hl_type_kind_HPACKED {
+                        let inner = (*field_type).__bindgen_anon_1.tparam;
+                        let inner_rt = crate::obj::hlp_get_obj_rt(inner);
+                        if inner_rt.is_null()
+                            || offset < position
+                            || offset >= position + (*inner_rt).size
+                        {
+                            continue;
+                        }
+                        let sub = hlp_type_get_field(inner, offset - position, ft);
+                        if sub.is_null() {
+                            return ptr::null_mut();
+                        }
+                        return joined_name((*field).name, sub as *const hl::uchar);
+                    }
+                    if position == offset && (*field_type).kind != hl::hl_type_kind_HVOID {
+                        if !ft.is_null() {
+                            *ft = field_type;
+                        }
+                        return (*field).name as *mut vbyte;
+                    }
+                }
+            }
+            hl::hl_type_kind_HVIRTUAL => {
+                let virt = (*t).__bindgen_anon_1.virt;
+                if virt.is_null() || (*virt).indexes.is_null() {
+                    return ptr::null_mut();
+                }
+                for i in 0..(*virt).nfields as usize {
+                    let field = (*virt).fields.add(i);
+                    if *(*virt).indexes.add(i) == offset
+                        && (*(*field).t).kind != hl::hl_type_kind_HVOID
+                    {
+                        if !ft.is_null() {
+                            *ft = (*field).t;
+                        }
+                        return (*field).name as *mut vbyte;
+                    }
+                }
+            }
+            _ => {}
+        }
+        ptr::null_mut()
+    }
+}
+
+/// `outer.inner` as a new UTF-16 string, or null when memory runs out.
+unsafe fn joined_name(outer: *const hl::uchar, inner: *const hl::uchar) -> *mut vbyte {
+    unsafe {
+        let (l1, l2) = (
+            crate::hl_compat::ustrlen(outer),
+            crate::hl_compat::ustrlen(inner),
+        );
+        let Some(name) = crate::rt::gc_alloc_noptr((l1 + l2 + 2) * mem::size_of::<u16>()) else {
+            return ptr::null_mut();
+        };
+        let name = name.as_ptr() as *mut u16;
+        ptr::copy_nonoverlapping(outer, name, l1);
+        *name.add(l1) = u16::from(b'.');
+        ptr::copy_nonoverlapping(inner, name.add(l1 + 1), l2 + 1);
+        name as *mut vbyte
+    }
+}
+
+#[cfg(test)]
+mod get_field_tests {
+    use super::*;
+
+    fn utf16(text: &str) -> Vec<u16> {
+        text.encode_utf16().chain([0]).collect()
+    }
+
+    /// A virtual type with two fields, at byte offsets 0 and 8, and one that
+    /// holds nothing.
+    #[test]
+    fn a_virtual_type_names_the_field_at_an_offset() {
+        let (alpha, beta, gap) = (utf16("alpha"), utf16("beta"), utf16("gap"));
+        unsafe {
+            let mut fields: [hl::hl_obj_field; 3] = mem::zeroed();
+            let void = persistent_type(hl::hl_type_kind_HVOID);
+            let int = persistent_type(hl::hl_type_kind_HI32);
+            fields[0].name = alpha.as_ptr();
+            fields[0].t = int;
+            fields[1].name = beta.as_ptr();
+            fields[1].t = int;
+            fields[2].name = gap.as_ptr();
+            fields[2].t = void;
+            let mut indexes = [0i32, 8, 16];
+            let mut virt: hl::hl_type_virtual = mem::zeroed();
+            virt.fields = fields.as_mut_ptr();
+            virt.nfields = 3;
+            virt.indexes = indexes.as_mut_ptr();
+            let t = persistent_type(hl::hl_type_kind_HVIRTUAL);
+            (*t).__bindgen_anon_1.virt = &mut virt;
+
+            let mut field_type: *mut hl_type = ptr::null_mut();
+            let name = hlp_type_get_field(t, 8, &mut field_type);
+            assert_eq!(name as *const hl::uchar, beta.as_ptr());
+            assert_eq!(field_type, int);
+
+            // A field of no type holds nothing, and an offset between fields
+            // is no field.
+            assert!(hlp_type_get_field(t, 16, &mut field_type).is_null());
+            assert!(field_type.is_null());
+            assert!(hlp_type_get_field(t, 4, &mut field_type).is_null());
+        }
+    }
+
+    #[test]
+    fn a_type_without_fields_names_none() {
+        unsafe {
+            let mut field_type = persistent_type(hl::hl_type_kind_HI32);
+            assert!(hlp_type_get_field(ptr::null_mut(), 0, &mut field_type).is_null());
+            assert!(field_type.is_null());
+            assert!(hlp_type_get_field(hlt_i32(), 0, &mut field_type).is_null());
+            // A null place for the type is allowed.
+            assert!(hlp_type_get_field(hlt_i32(), 0, ptr::null_mut()).is_null());
+        }
+    }
+
+    #[test]
+    fn the_exported_signature_is_the_one_upstream_declares() {
+        let _: unsafe extern "C" fn(*mut hl_type, i32, *mut *mut hl_type) -> *mut vbyte =
+            hlp_type_get_field;
+    }
+}
+
 /// Build a `vclosure` without knowing the target's word size.
 ///
 /// `hl.h` gates `stackCount` on `HL_64`, so a struct literal that names it

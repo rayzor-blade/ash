@@ -545,3 +545,48 @@ pub fn static_findex(bc: &ash_core::bytecode::DecodedBytecode, class: &str, name
         .find(|p| p[0] as usize == field)
         .map(|p| p[1] as usize)
 }
+
+/// The platform recorded in a 64-bit Mach-O's `LC_BUILD_VERSION`.
+pub fn macho_platform(bytes: &[u8]) -> Option<u32> {
+    let word = |at: usize| Some(u32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?));
+    if word(0)? != 0xfeed_facf {
+        return None;
+    }
+    let mut at = 32;
+    for _ in 0..word(16)? {
+        let (cmd, size) = (word(at)?, word(at + 4)? as usize);
+        if cmd == 0x32 {
+            return word(at + 8);
+        }
+        at += size;
+    }
+    None
+}
+
+/// `static_native/<name>.c`, compiled for the iOS simulator and archived.
+pub fn c_archive(dir: &Path, name: &str) -> Option<PathBuf> {
+    let xcrun = |args: &[&str]| {
+        let out = Command::new("xcrun").args(args).output().ok()?;
+        out.status.success().then_some(out)
+    };
+    let sdk = xcrun(&["--sdk", "iphonesimulator", "--show-sdk-path"])?;
+    let sdk = String::from_utf8_lossy(&sdk.stdout).trim().to_string();
+    let object = dir.join(format!("{name}.o"));
+    let archive = dir.join(format!("lib{name}.a"));
+    let source = tests_dir().join(format!("static_native/{name}.c"));
+    xcrun(&[
+        "--sdk",
+        "iphonesimulator",
+        "clang",
+        "-target",
+        "arm64-apple-ios14.0-simulator",
+        "-isysroot",
+        &sdk,
+        "-c",
+        source.to_str()?,
+        "-o",
+        object.to_str()?,
+    ])?;
+    xcrun(&["ar", "rcs", archive.to_str()?, object.to_str()?])?;
+    Some(archive)
+}

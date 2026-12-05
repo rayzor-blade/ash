@@ -1521,7 +1521,7 @@ pub unsafe extern "C" fn hlp_jit_closure_runner(
     }
 }
 
-unsafe fn install_fiber(id: u32, body: FiberBody, ctx: *mut c_void) {
+unsafe fn install_fiber(id: u32, body: FiberBody, ctx: *mut c_void, stack: usize) {
     unsafe {
         worker_trace(
             "install",
@@ -1530,7 +1530,7 @@ unsafe fn install_fiber(id: u32, body: FiberBody, ctx: *mut c_void) {
         );
         let ctx_usize = ctx as usize;
         let fiber = Box::new(Fiber::with_stack_size(
-            installed_fiber_stack_size(),
+            stack,
             move || {
                 body(ctx_usize as *mut c_void);
             },
@@ -1578,7 +1578,7 @@ unsafe fn drain_scheduler_commands() {
                     });
                 }
                 SchedulerCommand::Spawn { id, body, ctx } => {
-                    install_fiber(id, body, ctx as *mut c_void);
+                    install_fiber(id, body, ctx as *mut c_void, installed_fiber_stack_size());
                 }
             }
         }
@@ -1663,7 +1663,7 @@ unsafe fn begin_fiber(ctx: *mut c_void) -> u32 {
 pub(crate) unsafe fn install_deferred(body: FiberBody, ctx: *mut c_void) {
     unsafe {
         let id = begin_fiber(ctx);
-        install_fiber(id, body, ctx);
+        install_fiber(id, body, ctx, host_program::stack_size());
     }
 }
 
@@ -1674,7 +1674,7 @@ pub(crate) unsafe fn spawn(body: FiberBody, ctx: *mut c_void, flags: u32) -> *mu
         if flags & RT_THREAD_COMPILED != 0 && dispatch_to_worker(id, body, ctx) {
             return ((id as usize) << 4 | 1) as *mut c_void;
         }
-        install_fiber(id, body, ctx);
+        install_fiber(id, body, ctx, installed_fiber_stack_size());
 
         // Give the new thread a chance to run to its first blocking point,
         // matching the "starts immediately" expectation of real threads.

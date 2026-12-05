@@ -128,6 +128,19 @@ jobs:
           done
           find ios-assets -type f -exec ls -la {} \;
 
+      # What `ash --dev` links for the simulator. The device has none: it
+      # cannot create the code the VM's compiler makes. A failure here leaves
+      # the runtimes above in the release.
+      - name: Build and strip the VM libraries
+        continue-on-error: true
+        run: |
+          for triple in aarch64-apple-ios-sim x86_64-apple-ios; do
+            cargo rustc -p ash_vm --target "$triple" --release --crate-type staticlib
+            cp "target/$triple/release/libash_vm.a" "ios-assets/$triple/"
+            strip -S "ios-assets/$triple/libash_vm.a"
+          done
+          find ios-assets -name libash_vm.a -exec ls -la {} \;
+
       - uses: actions/upload-artifact@v4
         with:
           name: ios-assets

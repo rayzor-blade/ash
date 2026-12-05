@@ -111,7 +111,9 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@nightly
         with:
-          components: clippy
+          # bindgen formats its output with rustfmt, and ash_core's build
+          # script reads that output.
+          components: clippy, rustfmt
           targets: aarch64-apple-ios, aarch64-apple-ios-sim
 
       - uses: Swatinem/rust-cache@v2

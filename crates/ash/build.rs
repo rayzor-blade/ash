@@ -88,7 +88,14 @@ fn generate_hl_bindings(out_dir: &Path) {
         .generate()
         .expect("Unable to generate HL bindings");
 
-    if !bindings.to_string().contains("pub kind: hl_type_kind") {
+    // Whitespace removed: without rustfmt on the machine, bindgen leaves raw
+    // token spacing (`pub kind : hl_type_kind`).
+    let squashed: String = bindings
+        .to_string()
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect();
+    if !squashed.contains("pubkind:hl_type_kind") {
         panic!(
             "bindgen produced an opaque `hl_type` (no `kind` field) — the loaded \
              libclang is incompatible with the pinned bindgen release. Set \

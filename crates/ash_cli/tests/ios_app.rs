@@ -7,12 +7,13 @@
 #![cfg(feature = "llvm")]
 mod common;
 use common::{ash_cli_bin, render_output, run_with_timeout, tests_dir};
-use std::path::PathBuf;
 use std::process::Command;
 use std::time::Duration;
 
 #[cfg(target_os = "macos")]
 use common::{c_archive, macho_platform, repo_root};
+#[cfg(target_os = "macos")]
+use std::path::PathBuf;
 
 const SIMULATOR: &str = "aarch64-apple-ios-sim";
 

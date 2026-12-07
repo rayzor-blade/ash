@@ -1,1 +1,1 @@
-{"author":{"id":"609bf866d4a5d716c19faf5d617b3bf3de478230d29602d72aad5aa90a80466f"},"ops":[{"type":3,"timestamp":1796648405,"nonce":"wzLHXV3QEYvZDV6MX6emhVC9i7M=","message":"Fixed in commit 8b079d91, released in v0.1.28. The final library passed the hxnme Android dev check 3 of 3 times on an API 36 emulator. Not tested: a physical device, API 30, a process with memory tag checks on.","files":null}]}
+{"author":{"id":"609bf866d4a5d716c19faf5d617b3bf3de478230d29602d72aad5aa90a80466f"},"ops":[{"type":4,"timestamp":1796648405,"nonce":"WXluTW9Wt7BdTNWqXegO6ywmr+8=","status":2}]}

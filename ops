@@ -1,1 +1,1 @@
-{"author":{"id":"609bf866d4a5d716c19faf5d617b3bf3de478230d29602d72aad5aa90a80466f"},"ops":[{"type":5,"timestamp":1796644935,"nonce":"QgXeOFfnntPxmMw1gRHDALbOIWQ=","added":["bug","area:ci"],"removed":null}]}
+{"author":{"id":"609bf866d4a5d716c19faf5d617b3bf3de478230d29602d72aad5aa90a80466f"},"ops":[{"type":3,"timestamp":1796648405,"nonce":"HsLYWry1nwQ1ffJrNNFOpqduXnw=","message":"Fixed in commit 64fefc91. The v0.1.28 release run built and published the macOS and Linux tarballs.","files":null}]}

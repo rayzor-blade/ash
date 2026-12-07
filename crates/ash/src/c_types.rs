@@ -141,6 +141,14 @@ pub(crate) unsafe fn set_class_fields(
 /// taken back, since a function a reload drops may still read it.
 const GLOBAL_SPARE: usize = 65536;
 
+/// `p` as a 48-bit address, the form a value box keeps. Where the allocator
+/// tags pointers in the top byte, a type address must have one form: code that
+/// holds it in a box, in a baked constant or in a type's own fields compares
+/// them as raw words. A no-op on addresses below 2^48.
+fn untagged(p: *mut hl_type) -> *mut hl_type {
+    (p as u64 & 0x0000_FFFF_FFFF_FFFF) as usize as *mut hl_type
+}
+
 /// Factory for creating C-level `hl_type` structures from decoded bytecode.
 /// These are needed by native stdlib functions that expect `*mut hl_type` pointers.
 pub struct CTypeFactory {
@@ -206,7 +214,7 @@ impl CTypeFactory {
                 vobj_proto: ptr::null_mut(),
                 mark_bits: ptr::null_mut(),
             }));
-            self.c_types.push(c_type);
+            self.c_types.push(untagged(c_type));
         }
 
         // Second pass: fill in type-specific data with cross-references.
@@ -618,6 +626,22 @@ impl CTypeFactory {
             self.c_types[type_ref.0]
         } else {
             ptr::null_mut()
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn untagged_drops_the_top_byte_and_keeps_the_address() {
+        let plain = 0x7b_d2a2_f078_u64 as usize as *mut hl_type;
+        assert_eq!(untagged(plain), plain);
+        #[cfg(target_pointer_width = "64")]
+        {
+            let tagged = 0xb400_007b_d2a2_f078_u64 as usize as *mut hl_type;
+            assert_eq!(untagged(tagged), plain);
         }
     }
 }

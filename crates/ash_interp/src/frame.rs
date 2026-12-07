@@ -191,9 +191,8 @@ impl RegisterFile {
     /// points here, one made by `RefData`/`RefOffset` points into HL memory.
     #[inline]
     pub fn holds(&self, addr: usize) -> bool {
-        let start = self.registers.as_ptr() as usize;
-        let end = start + self.registers.len() * std::mem::size_of::<NanBoxedValue>();
-        (start..end).contains(&addr)
+        let len = self.registers.len() * std::mem::size_of::<NanBoxedValue>();
+        box_address_in(self.registers.as_ptr() as usize, len, addr)
     }
 
     /// Get a mutable pointer to a register slot (for Ref opcode).
@@ -358,5 +357,38 @@ impl InterpreterFrame {
     /// Reclaim the register buffer when the frame is finished with.
     pub fn into_buffer(self) -> Vec<NanBoxedValue> {
         self.registers.into_buffer()
+    }
+}
+
+/// Whether `addr`, as a value box holds it, lies in the `len` bytes at
+/// `start`. A box keeps 48 bits, so `start` is cut the same way: where the
+/// allocator tags pointers, its top byte is not part of the address.
+fn box_address_in(start: usize, len: usize, addr: usize) -> bool {
+    let start = NanBoxedValue::from_ptr(start).as_ptr();
+    (start..start + len).contains(&addr)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_tagged_slot_address_matches_the_box_that_names_it() {
+        let slot = 0x7b_d2a2_f078usize;
+        let tagged = slot | (0xb4 << 56);
+        let boxed = NanBoxedValue::from_ptr(tagged).as_ptr();
+        assert!(box_address_in(tagged, 32, boxed));
+        assert!(box_address_in(tagged, 32, slot + 24));
+        assert!(!box_address_in(tagged, 32, slot + 32));
+        assert!(!box_address_in(tagged, 32, slot - 1));
+    }
+
+    #[test]
+    fn an_untagged_slot_address_is_unchanged() {
+        let mut file = RegisterFile::new(4);
+        let slot = file.slot_ptr(2) as usize;
+        let boxed = NanBoxedValue::from_ptr(slot).as_ptr();
+        assert!(file.holds(boxed));
+        assert!(!file.holds(boxed + 2 * 8));
     }
 }

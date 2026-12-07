@@ -37,7 +37,22 @@ fn exit(status: i32) {
     }
 }
 
+/// Stops `malloc` tagging the pointers it returns. A tagged pointer has a
+/// byte above bit 55 that the VM's 48-bit value box drops, so a box and the
+/// memory it names stop comparing equal. Disabling is permanent and allowed
+/// while other threads run; a system without the option has nothing to turn
+/// off, so the result is ignored.
+fn disable_heap_tagging() {
+    unsafe extern "C" {
+        fn mallopt(option: i32, value: i32) -> i32;
+    }
+    // M_BIONIC_SET_HEAP_TAGGING_LEVEL, M_HEAP_TAGGING_LEVEL_NONE.
+    // SAFETY: `mallopt` takes two integers and has no other precondition.
+    unsafe { mallopt(-204, 0) };
+}
+
 fn start() -> Result<()> {
+    disable_heap_tagging();
     app::register_natives();
     // A dot name, which an app's own files are unlikely to take.
     let path = app::install(app::program(), &files_directory()?.join(".ash"))?;

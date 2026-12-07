@@ -242,6 +242,10 @@ jobs:
   build:
     name: build (${{ matrix.target }})
     needs: [wasm-assets, ios-assets, android-assets, desktop-assets]
+    # GitHub cancels desktop-assets, rather than failing it, when no macOS
+    # runner takes the job, and a cancelled dependency skips every leg below.
+    # This still skips them when a dependency failed.
+    if: ${{ !cancelled() && !contains(needs.*.result, 'failure') }}
     runs-on: ${{ matrix.os }}
     # A retired or saturated runner image must fail this leg, not stall the
     # release behind it.

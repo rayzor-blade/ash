@@ -310,7 +310,6 @@ impl<'m, 'a> FnLower<'m, 'a> {
         let int = self.ty_of(HlType::I32);
         let count = self.int_const(ids.len() as i32);
         match elems {
-            Elements::Dynamic => Err("an array literal of Dynamic is not lowered yet".into()),
             Elements::Bytes(bits) => {
                 let make = match self.m.types.table.types[elem] {
                     HlType::I32 => "allocI32",
@@ -347,7 +346,7 @@ impl<'m, 'a> FnLower<'m, 'a> {
                 });
                 Ok(Some(out))
             }
-            Elements::Refs => {
+            Elements::Refs | Elements::Dynamic => {
                 let dynamic = self.ty_of(HlType::Dyn);
                 let type_ty = self.ty_of(HlType::Type);
                 let array_ty = self.ty_of(HlType::Array);
@@ -377,11 +376,45 @@ impl<'m, 'a> FnLower<'m, 'a> {
                     });
                 }
                 let wrap = self.class_function("hl.types.ArrayObj", "alloc")?;
+                if !matches!(elems, Elements::Dynamic) {
+                    let out = self.value(ty);
+                    self.emit(Instr::Call {
+                        dst: out,
+                        fun: wrap,
+                        args: vec![held],
+                    });
+                    return Ok(Some(out));
+                }
+                // an `Array<Dynamic>` wraps the array of objects, which it may reinterpret
+                let objects = self
+                    .m
+                    .types
+                    .class_id("hl.types.ArrayObj")
+                    .ok_or("the program has no hl.types.ArrayObj")?;
+                let objects_ty = self.m.types.class_type(objects, &[], false, None)?;
+                let inner = self.value(objects_ty);
+                self.emit(Instr::Call {
+                    dst: inner,
+                    fun: wrap,
+                    args: vec![held],
+                });
+                let base = self
+                    .m
+                    .types
+                    .class_id("hl.types.ArrayBase")
+                    .ok_or("the program has no hl.types.ArrayBase")?;
+                let base_ty = self.m.types.class_type(base, &[], false, None)?;
+                let inner = self.coerce(inner, base_ty)?;
+                let yes = self.bool_const(true);
+                let bool_ty = self.val_ty(yes);
+                let ref_ty = self.ty_of(HlType::Ref(bool_ty));
+                let reinterpret = self.address_of(yes, ref_ty);
+                let alloc = self.class_function("hl.types.ArrayDyn", "alloc")?;
                 let out = self.value(ty);
                 self.emit(Instr::Call {
                     dst: out,
-                    fun: wrap,
-                    args: vec![held],
+                    fun: alloc,
+                    args: vec![inner, reinterpret],
                 });
                 Ok(Some(out))
             }

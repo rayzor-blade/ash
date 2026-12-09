@@ -25,6 +25,7 @@ mod anons;
 mod arrays;
 mod class_values;
 mod closures;
+mod defaults;
 mod enums;
 mod init;
 mod intrinsics;
@@ -103,6 +104,28 @@ struct FnLower<'m, 'a> {
     loop_traps: Vec<usize>,
     /// The locals a `catch` binds, which `throw` raises again.
     caught: HashSet<Var>,
+    /// The parameters with a default, which the body starts by settling.
+    defaults: Vec<DefaultArg>,
+}
+
+/// A parameter with a default value: the local it is, the value the caller passed, the type the
+/// local has in the body, and the node of the default.
+struct DefaultArg {
+    var: Var,
+    passed: ValueId,
+    ty: TypeIx,
+    default: u32,
+}
+
+/// The type of a parameter's local in the body, and the type of the argument: a parameter with a
+/// default that cannot be null is passed as a reference, which is null when the caller left it out.
+fn param_types(m: &mut Module, p: &ParamRec, local_ty: u32) -> Result<(TypeIx, TypeIx)> {
+    let var = m.types.to_type(local_ty)?;
+    if p.default_value.get() != NONE && !m.types.table.is_nullable(var) {
+        let arg = m.types.table.add(HlType::Ref(var));
+        return Ok((var, arg));
+    }
+    Ok((var, var))
 }
 
 impl<'m, 'a> FnLower<'m, 'a> {
@@ -127,9 +150,12 @@ impl<'m, 'a> FnLower<'m, 'a> {
         let mut param_tys = Vec::new();
         param_tys.extend(this_ty);
         param_tys.extend(env_ty);
+        let mut var_tys = Vec::new();
         for p in tast.func_params(&rec) {
             let local = tast.locals()[p.local.get() as usize];
-            param_tys.push(m.types.to_type(local.ty.get())?);
+            let (var, arg) = param_types(m, p, local.ty.get())?;
+            var_tys.push(var);
+            param_tys.push(arg);
         }
         let f = Function::new(param_tys.iter().map(|t| TypeRef(*t as u32)).collect());
         let mut s = FnLower {
@@ -158,6 +184,7 @@ impl<'m, 'a> FnLower<'m, 'a> {
             traps: Vec::new(),
             loop_traps: Vec::new(),
             caught: HashSet::new(),
+            defaults: Vec::new(),
         };
         if rec.root.get() != NONE {
             address_taken(tast, rec.root.get(), &mut s.address_taken);
@@ -192,15 +219,29 @@ impl<'m, 'a> FnLower<'m, 'a> {
         }
         for (i, p) in tast.func_params(&rec).iter().enumerate() {
             let at = i + offset;
-            let ty = param_tys[at];
-            let v = s.f.new_value(TypeRef(ty as u32), at as u32);
+            let arg_ty = param_tys[at];
+            let v = s.f.new_value(TypeRef(arg_ty as u32), at as u32);
             s.emit(Instr::Param {
                 dst: v,
                 reg: at as u32,
             });
             let local = p.local.get();
-            s.var_ty.insert(local, ty);
-            s.write_var(local, entry, v);
+            s.var_ty.insert(local, var_tys[i]);
+            let default = p.default_value.get();
+            let null_default = default != NONE && {
+                let d = tast.node(default);
+                d.kind == node_kind::CONST && d.flags == const_kind::NULL
+            };
+            if default != NONE && !null_default {
+                s.defaults.push(DefaultArg {
+                    var: local,
+                    passed: v,
+                    ty: var_tys[i],
+                    default,
+                });
+            } else {
+                s.write_var(local, entry, v);
+            }
         }
         Ok(s)
     }
@@ -256,6 +297,7 @@ impl<'m, 'a> FnLower<'m, 'a> {
             traps: Vec::new(),
             loop_traps: Vec::new(),
             caught: HashSet::new(),
+            defaults: Vec::new(),
         };
         let entry = s.new_block();
         s.seal(entry);
@@ -273,6 +315,7 @@ impl<'m, 'a> FnLower<'m, 'a> {
         self.jump(first);
         self.seal(first);
         self.cur = Some(first);
+        self.settle_defaults()?;
         let v = self.expr(body)?;
         if self.cur.is_some() {
             // falling off the end returns the default of the return type
@@ -607,6 +650,12 @@ impl<'m, 'a> FnLower<'m, 'a> {
                 src: v,
             });
             return Ok(dst);
+        }
+        if let HlType::Ref(inner) = b {
+            return self.reference_to(v, from, inner, to, force);
+        }
+        if let (HlType::Ref(inner), HlType::Null(_)) = (&a, &b) {
+            return self.unreference(v, *inner, to, force);
         }
         let kind = match (a, b) {
             // numbers convert between their widths as the compiler's `cast_to` has it

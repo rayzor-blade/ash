@@ -264,7 +264,7 @@ impl<'a> Module<'a> {
         }
         for p in self.tast.func_params(&rec) {
             let local = self.tast.locals()[p.local.get() as usize];
-            params.push(self.types.to_type(local.ty.get())?);
+            params.push(super::param_types(self, p, local.ty.get())?.1);
         }
         let ret = self.types.to_type(rec.ret.get())?;
         let sig = self.types.table.add(HlType::Fun(params, ret));

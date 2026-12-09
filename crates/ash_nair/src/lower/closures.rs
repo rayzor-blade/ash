@@ -139,15 +139,6 @@ impl<'m, 'a> FnLower<'m, 'a> {
     /// The value of a function expression: a closure over what it captures.
     pub(super) fn function_value(&mut self, n: &NodeRec) -> Result<Option<ValueId>> {
         let func = n.a.get();
-        let rec = self.tast.funcs()[func as usize];
-        if self
-            .tast
-            .func_params(&rec)
-            .iter()
-            .any(|p| p.default_value.get() != NONE)
-        {
-            return Err("a function expression with a default argument is not lowered yet".into());
-        }
         let free = free_captures(self.tast, func);
         let (captures, shared) = self.captures_for(free)?;
         let fun = self.m.closure_function(func, captures.clone()) as usize;

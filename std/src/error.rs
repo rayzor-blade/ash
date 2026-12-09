@@ -974,9 +974,13 @@ unsafe fn aot_symbol_via_dladdr(pc: usize) -> Option<String> {
 /// the first frame that does not (the C entry), or at anything that fails a
 /// sanity check. With a null `output` it only counts, as the JIT walker does.
 ///
-/// Not on Linux, where the runtime keeps no frame pointers -- see the other
-/// `aot_capture_stack` below.
-#[cfg(not(any(target_os = "linux", target_family = "wasm")))]
+/// Not on Linux or on Android outside aarch64, where the runtime keeps no
+/// frame pointers -- see the other `aot_capture_stack` below.
+#[cfg(not(any(
+    target_os = "linux",
+    all(target_os = "android", not(target_arch = "aarch64")),
+    target_family = "wasm"
+)))]
 unsafe extern "C" fn aot_capture_stack(output: *mut *mut c_void, capacity: i32) -> i32 {
     unsafe {
         let mut fp: usize;
@@ -1019,8 +1023,8 @@ unsafe extern "C" fn aot_capture_stack(output: *mut *mut c_void, capacity: i32) 
     }
 }
 
-/// The same walk on Linux, read from `.eh_frame` instead of the frame-pointer
-/// chain. Same contract, same filter, same order: nothing downstream can tell
+/// The same walk on Linux and on Android outside aarch64, read from
+/// `.eh_frame` instead of the frame-pointer chain. Same contract, same filter, same order: nothing downstream can tell
 /// the two apart.
 ///
 /// Rust omits frame pointers on x86_64 Linux by default, and a throw passes
@@ -1042,7 +1046,7 @@ unsafe extern "C" fn aot_capture_stack(output: *mut *mut c_void, capacity: i32) 
 /// Return addresses are collected first and classified afterwards, because
 /// `aot_frame_in_program` asks `dladdr`, and the loader's lock is not one to
 /// take from inside a walk the loader is servicing.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", all(target_os = "android", not(target_arch = "aarch64"))))]
 unsafe extern "C" fn aot_capture_stack(output: *mut *mut c_void, capacity: i32) -> i32 {
     unsafe {
         unsafe extern "C" {

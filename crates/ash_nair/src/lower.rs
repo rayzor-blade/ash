@@ -33,6 +33,7 @@ mod nulls;
 mod objects;
 mod statics;
 mod strings;
+mod trycatch;
 mod types;
 
 pub use self::module::{Constant, Lowered, Module, Native};
@@ -95,6 +96,12 @@ struct FnLower<'m, 'a> {
     captures: Option<closures::Captures>,
     /// The environment that argument is, when it is one.
     env: Option<ValueId>,
+    /// The trap regions open at this point of the body, innermost last.
+    traps: Vec<trycatch::TrapRegion>,
+    /// How many regions were open when each open loop began.
+    loop_traps: Vec<usize>,
+    /// The locals a `catch` binds, which `throw` raises again.
+    caught: HashSet<Var>,
 }
 
 impl<'m, 'a> FnLower<'m, 'a> {
@@ -147,9 +154,13 @@ impl<'m, 'a> FnLower<'m, 'a> {
             cell_of: HashMap::new(),
             captures: None,
             env: None,
+            traps: Vec::new(),
+            loop_traps: Vec::new(),
+            caught: HashSet::new(),
         };
         if rec.root.get() != NONE {
             address_taken(tast, rec.root.get(), &mut s.address_taken);
+            trycatch::trap_written(tast, rec.root.get(), &mut s.address_taken);
         }
         // block 0 holds the parameters and falls into the body
         let entry = s.new_block();
@@ -241,6 +252,9 @@ impl<'m, 'a> FnLower<'m, 'a> {
             cell_of: HashMap::new(),
             captures: None,
             env: None,
+            traps: Vec::new(),
+            loop_traps: Vec::new(),
+            caught: HashSet::new(),
         };
         let entry = s.new_block();
         s.seal(entry);
@@ -279,7 +293,7 @@ impl<'m, 'a> FnLower<'m, 'a> {
             phis: Vec::new(),
             instrs: Vec::new(),
             term: Terminator::Ret { value: ValueId(0) },
-            handler: None,
+            handler: self.traps.last().map(|t| t.handler),
         });
         self.term.push(None);
         self.preds.push(Vec::new());
@@ -702,21 +716,25 @@ impl<'m, 'a> FnLower<'m, 'a> {
                 } else {
                     self.void_value()
                 };
+                self.leave_regions(0);
                 self.terminate(Terminator::Ret { value });
                 Ok(None)
             }
             node_kind::BREAK => {
                 let (_, target) = *self.loops.last().ok_or("break outside a loop")?;
+                self.leave_regions(self.loop_traps.last().copied().unwrap_or(0));
                 self.jump(target);
                 Ok(None)
             }
             node_kind::CONTINUE => {
                 let (target, _) = *self.loops.last().ok_or("continue outside a loop")?;
+                self.leave_regions(self.loop_traps.last().copied().unwrap_or(0));
                 self.jump(target);
                 Ok(None)
             }
             node_kind::CALL => self.call(&n),
             node_kind::THROW => self.throw(&n),
+            node_kind::TRY => self.try_expr(&n),
             node_kind::CAST if n.flags & node_flag::HAS_TYPE == 0 => {
                 let v = self.expr(self.kid(&n, 0))?;
                 let to = self.node_ty(&n)?;
@@ -1216,6 +1234,7 @@ impl<'m, 'a> FnLower<'m, 'a> {
         if do_while {
             // the body is the loop's header: its back edge comes from the test
             self.loops.push((test, exit));
+            self.loop_traps.push(self.traps.len());
             self.cur = Some(body);
             self.expr(ids[1])?;
             self.jump(test);
@@ -1226,6 +1245,7 @@ impl<'m, 'a> FnLower<'m, 'a> {
         } else {
             self.cur = Some(header);
             self.loops.push((header, exit));
+            self.loop_traps.push(self.traps.len());
             self.cond(ids[0], body, exit)?;
             self.seal(body);
             self.cur = Some(body);
@@ -1234,6 +1254,7 @@ impl<'m, 'a> FnLower<'m, 'a> {
             self.seal(header);
         }
         self.loops.pop();
+        self.loop_traps.pop();
         self.seal(exit);
         self.cur = (!self.preds[exit.idx()].is_empty()).then_some(exit);
         Ok(())
@@ -1329,6 +1350,8 @@ impl<'m, 'a> FnLower<'m, 'a> {
                 ins.map_uses(&mut |v| resolve(v));
             }
             blk.term = term;
+            // a region's handler is a successor of the block that opens it, so it is kept
+            blk.handler = blk.handler.map(|h| BlockId(renumber[h.idx()]));
             blocks.push(blk);
         }
         self.f.blocks = blocks;

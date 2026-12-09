@@ -117,6 +117,18 @@ impl<'a> TypeBuilder<'a> {
     /// An extern class such as `Array<T>` stands for the class its receiver's type names, so its
     /// variables are found this way. The class that declares the name names the slot, as in
     /// [`Self::field_slot`].
+    /// The module type a type id names, as the kind and index `TYPE_EXPR` uses: a class, an enum
+    /// or an abstract.
+    pub fn type_decl(&self, id: u32) -> Option<(u8, u32)> {
+        let t = self.type_rec(id);
+        match t.kind {
+            type_kind::CLASS => Some((module_kind::CLASS, t.def.get())),
+            type_kind::ENUM => Some((module_kind::ENUM, t.def.get())),
+            type_kind::ABSTRACT => Some((module_kind::ABSTRACT, t.def.get())),
+            _ => None,
+        }
+    }
+
     /// Whether `c` is an interface.
     pub fn is_interface_class(&self, c: u32) -> bool {
         self.is_interface(c)

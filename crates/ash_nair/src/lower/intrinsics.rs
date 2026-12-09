@@ -431,7 +431,13 @@ impl<'m, 'a> FnLower<'m, 'a> {
         };
         let dynamic = self.ty_of(HlType::Dyn);
         let exc = self.coerce(v, dynamic)?;
-        self.terminate(Terminator::Throw { exc });
+        // throwing a variable that a catch bound raises that exception again
+        let thrown = *self.tast.node(self.kid(n, 0));
+        if thrown.kind == node_kind::LOCAL && self.caught.contains(&thrown.a.get()) {
+            self.terminate(Terminator::Rethrow { exc });
+        } else {
+            self.terminate(Terminator::Throw { exc });
+        }
         Ok(None)
     }
 }

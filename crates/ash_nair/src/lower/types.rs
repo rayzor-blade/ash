@@ -16,10 +16,14 @@ impl<'m, 'a> FnLower<'m, 'a> {
     /// A class, an enum, or `Int`, `Float`, `Bool`, `Dynamic`, `Class` or `Enum` used as a value:
     /// the object that sits in the type's global.
     pub(super) fn type_value(&mut self, n: &NodeRec) -> Result<Option<ValueId>> {
-        let index = n.a.get();
-        let (global, ty) = if n.flags == module_kind::CLASS {
+        self.type_value_of(n.flags, n.a.get()).map(Some)
+    }
+
+    /// The value of the class, enum or abstract that has `index` in the table `kind` names.
+    pub(super) fn type_value_of(&mut self, kind: u8, index: u32) -> Result<ValueId> {
+        let (global, ty) = if kind == module_kind::CLASS {
             self.m.types.class_global(index, true)?
-        } else if n.flags == module_kind::ENUM {
+        } else if kind == module_kind::ENUM {
             let t = self.m.types.enum_type(index, None)?;
             let class = self.m.types.enum_class(index)?;
             let HlType::Enum(e) = self.m.types.table.types[t] else {
@@ -29,7 +33,7 @@ impl<'m, 'a> FnLower<'m, 'a> {
                 .global
                 .ok_or("an enum with no class global")?;
             (global, class)
-        } else if n.flags == module_kind::ABSTRACT {
+        } else if kind == module_kind::ABSTRACT {
             let rec = self.tast.abstracts()[index as usize];
             let name = self.tast.string(rec.name.get());
             match name {
@@ -58,14 +62,14 @@ impl<'m, 'a> FnLower<'m, 'a> {
                 other => return Err(format!("{other} used as a value is not lowered yet")),
             }
         } else {
-            return Err(format!("a type of kind {} used as a value", n.flags));
+            return Err(format!("a type of kind {kind} used as a value"));
         };
         let dst = self.value(ty);
         self.emit(Instr::GetGlobal {
             dst,
             global: global as usize,
         });
-        Ok(Some(dst))
+        Ok(dst)
     }
 
     /// The intrinsics that deal in types: `$allTypes`, `$ttype`, `$tdyntype`, `$tkind`,

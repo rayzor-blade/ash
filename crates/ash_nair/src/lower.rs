@@ -23,6 +23,7 @@ use crate::hl::{HlType, TypeIx};
 
 mod anons;
 mod arrays;
+mod class_values;
 mod closures;
 mod init;
 mod intrinsics;
@@ -32,6 +33,7 @@ mod nulls;
 mod objects;
 mod statics;
 mod strings;
+mod types;
 
 pub use self::module::{Constant, Lowered, Module, Native};
 
@@ -521,6 +523,19 @@ impl<'m, 'a> FnLower<'m, 'a> {
             HlType::I32 => Ok(self.int_const(0)),
             HlType::F64 => Ok(self.float_const(0.0)),
             HlType::Bool => Ok(self.bool_const(false)),
+            // a narrower integer, or a single float, is zero in a register of its own type
+            HlType::UI8 | HlType::UI16 | HlType::I64 => {
+                let idx = self.m.int_index(0);
+                let dst = self.value(ty);
+                self.emit(Instr::Int { dst, idx });
+                Ok(dst)
+            }
+            HlType::F32 => {
+                let idx = self.m.float_index(0.0);
+                let dst = self.value(ty);
+                self.emit(Instr::Float { dst, idx });
+                Ok(dst)
+            }
             _ if self.m.types.table.is_nullable(ty) => {
                 let dst = self.value(ty);
                 self.emit(Instr::Null { dst });
@@ -655,6 +670,7 @@ impl<'m, 'a> FnLower<'m, 'a> {
             node_kind::OBJECT_DECL => self.object_literal(&n),
             node_kind::NEW => self.new_object(&n),
             node_kind::FUNCTION => self.function_value(&n),
+            node_kind::TYPE_EXPR => self.type_value(&n),
             node_kind::LOCAL => {
                 let local = n.a.get();
                 let b = self.cur.unwrap();

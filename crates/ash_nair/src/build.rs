@@ -364,6 +364,11 @@ impl<'a> TypeBuilder<'a> {
         id
     }
 
+    /// The global called `name`, made with type `t` the first time it is asked for.
+    pub fn global_named(&mut self, name: &str, t: TypeIx) -> u32 {
+        self.alloc_global(name, t)
+    }
+
     fn alloc_global(&mut self, name: &str, t: TypeIx) -> u32 {
         if let Some(g) = self.global_ids.get(name) {
             return *g;

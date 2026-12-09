@@ -256,10 +256,13 @@ impl<'m, 'a> FnLower<'m, 'a> {
                 Ok(Some(value))
             }
             ("$int", [e]) => self.truncate_to_int(*e),
-            _ => Err(format!(
-                "the intrinsic {name} with {} arguments is not lowered yet",
-                args.len()
-            )),
+            _ => match self.type_intrinsic(name, args, ty)? {
+                Some(done) => Ok(done),
+                None => Err(format!(
+                    "the intrinsic {name} with {} arguments is not lowered yet",
+                    args.len()
+                )),
+            },
         }
     }
 

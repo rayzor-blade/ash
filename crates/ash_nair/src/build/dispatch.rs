@@ -117,6 +117,47 @@ impl<'a> TypeBuilder<'a> {
     /// An extern class such as `Array<T>` stands for the class its receiver's type names, so its
     /// variables are found this way. The class that declares the name names the slot, as in
     /// [`Self::field_slot`].
+    /// Whether `c` is an interface.
+    pub fn is_interface_class(&self, c: u32) -> bool {
+        self.is_interface(c)
+    }
+
+    /// The classes of the program that implement the interface `intf`, as genhl lists them for the
+    /// interface's class value: those that declare it, or an interface that extends it.
+    pub fn implementors(&self, intf: u32) -> Vec<u32> {
+        let extends = |c: u32| -> Vec<u32> {
+            self.classes[c as usize]
+                .ifaces
+                .iter()
+                .filter_map(|t| self.class_of_type(*t))
+                .collect()
+        };
+        let reaches = |start: u32| {
+            let mut seen = vec![start];
+            let mut todo = vec![start];
+            while let Some(c) = todo.pop() {
+                for i in extends(c) {
+                    if i == intf {
+                        return true;
+                    }
+                    if !seen.contains(&i) {
+                        seen.push(i);
+                        todo.push(i);
+                    }
+                }
+            }
+            false
+        };
+        (0..self.classes.len() as u32)
+            .filter(|c| {
+                let plain = self.classes[*c as usize].flags
+                    & (class_flag::TYPE_PARAM | class_flag::CONST_ARG)
+                    == 0;
+                plain && !self.is_interface(*c) && !self.is_extern(*c) && reaches(*c)
+            })
+            .collect()
+    }
+
     pub fn slot_in(&self, ty: TypeIx, name: &str) -> Option<FieldSlot> {
         let mut at = Some(ty);
         while let Some(t) = at {

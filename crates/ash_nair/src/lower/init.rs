@@ -13,6 +13,16 @@ use crate::hl::HlType;
 
 /// One piece of the set-up, in the order it runs.
 enum Step {
+    /// `Type.init()`, which makes the table of types.
+    TypeTable,
+    /// Make the value of a class, which is its statics object, and register it.
+    ClassValue { class: u32 },
+    /// Make the value of an enum and the values of its constructors without arguments.
+    EnumValue { id: u32 },
+    /// Make the value of `Int`, `Float`, `Bool` or `Dynamic`.
+    CoreValue { name: String },
+    /// Stop when the table of types was made by an earlier start-up.
+    Guard,
     /// Make the class's statics object and put it in its global.
     Statics { class: u32 },
     /// Run a class's `__init__` block.
@@ -21,6 +31,14 @@ enum Step {
     Assign { field: u32, root: u32 },
     /// Call the program's `main`.
     Main { field: u32 },
+}
+
+/// The static variables of class `c`, as field ids.
+fn static_vars(tast: ash_tast::Tast, c: u32) -> Vec<u32> {
+    let rec = tast.classes()[c as usize];
+    (rec.fields_first.get()..rec.fields_first.get() + rec.fields_count.get())
+        .filter(|f| is_static_var(tast.fields()[*f as usize].flags.get()))
+        .collect()
 }
 
 fn is_static_var(flags: u32) -> bool {
@@ -51,17 +69,49 @@ impl<'a> Module<'a> {
     pub fn lower_init(&mut self, classes: &[u32], main: Option<u32>) -> Result<Lowered> {
         let tast = self.tast;
         let mut steps = Vec::new();
-        let vars = |c: u32| {
-            let rec = tast.classes()[c as usize];
-            (rec.fields_first.get()..rec.fields_first.get() + rec.fields_count.get())
-                .filter(|f| is_static_var(tast.fields()[*f as usize].flags.get()))
-                .collect::<Vec<u32>>()
-        };
         for c in classes {
-            if !vars(*c).is_empty() {
+            if !static_vars(tast, *c).is_empty() {
                 steps.push(Step::Statics { class: *c });
             }
         }
+        self.finish_init(classes, main, steps)
+    }
+
+    /// Like [`Self::lower_init`], and the function also makes the runtime's value of each class
+    /// and enum first, as genhl's does, so the program can ask a class for its name or test a
+    /// value against it. It calls the std's `Type` functions, which the program lowers with it.
+    pub fn lower_init_with_types(&mut self, main: Option<u32>) -> Result<Lowered> {
+        let tast = self.tast;
+        let mut steps = vec![Step::TypeTable];
+        for o in tast.order() {
+            let id = o.id.get();
+            let kind = o.kind.get();
+            if kind == u32::from(module_kind::CLASS) {
+                steps.push(Step::ClassValue { class: id });
+            } else if kind == u32::from(module_kind::ENUM) {
+                steps.push(Step::EnumValue { id });
+            } else if kind == u32::from(module_kind::ABSTRACT) {
+                let name = tast.string(tast.abstracts()[id as usize].name.get());
+                if matches!(name, "Int" | "Float" | "Bool" | "Dynamic") {
+                    steps.push(Step::CoreValue {
+                        name: name.to_owned(),
+                    });
+                }
+            }
+        }
+        steps.push(Step::Guard);
+        let classes = self.program_classes();
+        self.finish_init(&classes, main, steps)
+    }
+
+    /// The initializers, then `main`, after the `steps` already chosen.
+    fn finish_init(
+        &mut self,
+        classes: &[u32],
+        main: Option<u32>,
+        mut steps: Vec<Step>,
+    ) -> Result<Lowered> {
+        let tast = self.tast;
         for c in classes {
             let init = tast.classes()[*c as usize].init_func.get();
             if init != NONE {
@@ -72,7 +122,7 @@ impl<'a> Module<'a> {
             }
         }
         for c in classes {
-            for f in vars(*c) {
+            for f in static_vars(tast, *c) {
                 let func = tast.fields()[f as usize].func.get();
                 if func != NONE {
                     let root = tast.funcs()[func as usize].root.get();
@@ -106,11 +156,33 @@ impl<'m, 'a> FnLower<'m, 'a> {
         self.jump(first);
         self.seal(first);
         self.cur = Some(first);
+        let mut first_start = None;
         for step in steps {
             if self.cur.is_none() {
                 return Err("a static initializer does not finish".into());
             }
             match step {
+                Step::TypeTable => first_start = Some(self.init_type_table()?),
+                Step::ClassValue { class } => self.init_class_value(*class)?,
+                Step::EnumValue { id } => self.init_enum_value(*id)?,
+                Step::CoreValue { name } => self.init_core_value(name)?,
+                Step::Guard => {
+                    let is_init = first_start.ok_or("the guard of the start-up has no table")?;
+                    let (go, done) = (self.new_block(), self.new_block());
+                    self.terminate(Terminator::CondJump {
+                        cond: CondKind::True,
+                        a: is_init,
+                        b: None,
+                        if_true: go,
+                        if_false: done,
+                    });
+                    self.seal(go);
+                    self.seal(done);
+                    self.cur = Some(done);
+                    let value = self.void_value();
+                    self.terminate(Terminator::Ret { value });
+                    self.cur = Some(go);
+                }
                 Step::Statics { class } => {
                     let (global, ty) = self.m.types.class_global(*class, true)?;
                     let obj = self.value(ty);

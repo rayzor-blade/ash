@@ -28,6 +28,18 @@ impl<'m, 'a> FnLower<'m, 'a> {
         Ok(dst)
     }
 
+    /// The shared `String` object of the constant `text`.
+    pub(super) fn string_object(&mut self, text: &str) -> Result<ValueId> {
+        let ty = self.string_type()?;
+        let global = self.m.string_global(text, ty);
+        let dst = self.value(ty);
+        self.emit(Instr::GetGlobal {
+            dst,
+            global: global as usize,
+        });
+        Ok(dst)
+    }
+
     /// Whether `ty` is the `String` class.
     pub(super) fn is_string(&self, ty: TypeIx) -> bool {
         matches!(self.m.types.table.types[ty],

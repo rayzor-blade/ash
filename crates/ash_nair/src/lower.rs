@@ -25,6 +25,7 @@ mod anons;
 mod arrays;
 mod class_values;
 mod closures;
+mod enums;
 mod init;
 mod intrinsics;
 mod methods;
@@ -735,6 +736,9 @@ impl<'m, 'a> FnLower<'m, 'a> {
             node_kind::CALL => self.call(&n),
             node_kind::THROW => self.throw(&n),
             node_kind::TRY => self.try_expr(&n),
+            node_kind::SWITCH => self.switch_expr(&n),
+            node_kind::ENUM_INDEX => self.enum_index(&n),
+            node_kind::ENUM_PARAMETER => self.enum_parameter(&n),
             node_kind::CAST if n.flags & node_flag::HAS_TYPE == 0 => {
                 let v = self.expr(self.kid(&n, 0))?;
                 let to = self.node_ty(&n)?;
@@ -818,6 +822,9 @@ impl<'m, 'a> FnLower<'m, 'a> {
         let callee = *self.tast.node(ids[0]);
         if callee.kind == node_kind::CONST && callee.flags == const_kind::SUPER {
             return self.super_constructor(&ids[1..]);
+        }
+        if callee.kind == node_kind::FIELD && callee.a.get() == field_access::ENUM {
+            return self.enum_construct(&ids, &callee);
         }
         if callee.kind == node_kind::FIELD && callee.a.get() == field_access::INSTANCE {
             if self.holds_function(&callee) {

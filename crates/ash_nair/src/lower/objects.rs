@@ -94,6 +94,9 @@ impl<'m, 'a> FnLower<'m, 'a> {
         if let Some(read) = self.method_value(n)? {
             return Ok(read);
         }
+        if n.a.get() == field_access::ENUM {
+            return self.enum_value(n);
+        }
         let Some((obj, slot)) = self.field_target(n)? else {
             return Ok(None);
         };

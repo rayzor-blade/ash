@@ -12,6 +12,8 @@ class Main {
 		try {
 			if (n > 3)
 				throw new MyErr(n);
+			if (n < 0)
+				throw "negative";
 			return n;
 		} catch (e:MyErr) {
 			return e.code;
@@ -21,6 +23,6 @@ class Main {
 	}
 
 	static function main() {
-		Sys.println("typed " + typed(2) + " " + typed(7));
+		Sys.println("typed " + typed(2) + " " + typed(7) + " " + typed(-1));
 	}
 }

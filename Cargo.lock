@@ -307,7 +307,9 @@ name = "ash_nair_hl"
 version = "0.1.0"
 dependencies = [
  "air",
+ "anyhow",
  "ash_core",
+ "ash_interp",
  "ash_nair",
  "ash_tast",
 ]

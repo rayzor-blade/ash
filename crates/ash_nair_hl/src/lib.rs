@@ -1,15 +1,20 @@
-//! Runs the AIR that `ash_nair` lowers on the existing engines, through the file they already read.
+//! Runs what `ash_nair` lowers on the runtime and its tiers.
 //!
-//! The engines take a module of types, pools and functions whose bodies are HashLink opcodes.
-//! This serializes each lowered AIR function to opcodes and assembles the module, then writes
-//! it as a `.hl` file. It is a bridge: what the TAST knows beyond the bytecode does not survive
-//! it, so what runs is the lowering's plain AIR and nothing of what the TAST adds. It exists to
-//! run and time the lowering on the real tiers and to compare its output with genhl's.
+//! [`run`] starts a program with no `.hl` file and no opcodes: the runtime's tables are built
+//! from the type table ([`program`]), and the body of each function is the AIR the lowering made,
+//! with the facts it attached, which the engines take from an overlay module in place of lowering
+//! opcodes.
+//!
+//! [`assemble`] and [`encode`] write the same program as a `.hl` file instead, through opcodes. It
+//! is a bridge that loses what the typed program knows, kept to compare the lowering with
+//! genhl's file on the engines that read files.
+
+pub mod run;
 
 use ash_core::bytecode::DecodedBytecode;
 use ash_core::hl_bindings as hl;
 use ash_core::types::{
-    HLConstant, HLEnumConstruct, HLFunction, HLNative, HLObjField, HLObjProto, HLType, HLTypeEnum,
+    BodyShape, HLConstant, HLEnumConstruct, HLFunction, HLNative, HLObjField, HLObjProto, HLType, HLTypeEnum,
     HLTypeFun, HLTypeObj, HLTypeVirtual, TypeRef,
 };
 use ash_nair::hl::{HlType, ObjType};
@@ -154,8 +159,8 @@ fn file_type(module: &Module, t: &HlType) -> HLType {
     }
 }
 
-/// The module as the runtime reads it, with `entry` as the function it starts in.
-pub fn assemble(module: &Module, lowered: &[Lowered], entry: u32) -> Result<DecodedBytecode> {
+/// The module's tables as the runtime reads them: types, globals, pools, natives and constants.
+fn tables(module: &Module) -> DecodedBytecode {
     let mut bc = DecodedBytecode::default();
     for t in &module.types.table.types {
         bc.types.push(file_type(module, t));
@@ -217,8 +222,12 @@ pub fn assemble(module: &Module, lowered: &[Lowered], entry: u32) -> Result<Deco
             fields: vec![c.text as i32, (bc.ints.len() - 1) as i32],
         });
     }
-    // the module's float types, which the serializer needs to negate an ordering of floats
-    let floats: Vec<air::v2::ir::TypeRef> = module
+    bc
+}
+
+/// The module's float types.
+fn float_types(module: &Module) -> Vec<air::v2::ir::TypeRef> {
+    module
         .types
         .table
         .types
@@ -226,7 +235,14 @@ pub fn assemble(module: &Module, lowered: &[Lowered], entry: u32) -> Result<Deco
         .enumerate()
         .filter(|(_, t)| matches!(t, HlType::F32 | HlType::F64))
         .map(|(ix, _)| air::v2::ir::TypeRef(ix as u32))
-        .collect();
+        .collect()
+}
+
+/// The module as the runtime reads it, with `entry` as the function it starts in.
+pub fn assemble(module: &Module, lowered: &[Lowered], entry: u32) -> Result<DecodedBytecode> {
+    let mut bc = tables(module);
+    // the module's float types, which the serializer needs to negate an ordering of floats
+    let floats = float_types(module);
     for l in lowered {
         let mut function = l.function.clone();
         function.float_types = floats.clone();
@@ -251,4 +267,71 @@ pub fn assemble(module: &Module, lowered: &[Lowered], entry: u32) -> Result<Deco
 /// The module encoded as a `.hl` file.
 pub fn encode(bc: &DecodedBytecode) -> Result<Vec<u8>> {
     ash_core::bytecode_encode::encode(bc, 5).map_err(|e| e.to_string())
+}
+
+/// What deciding how to run a function asks of its body, read off the AIR.
+fn shape_of(f: &air::v2::ir::Function, floats: &[air::v2::ir::TypeRef]) -> BodyShape {
+    use air::v2::analysis::{CfgInfo, LoopForest};
+    use air::v2::ir::{BinOp, Instr};
+    let cfg = CfgInfo::build(f);
+    let back_edge = !LoopForest::analyze(f, &cfg).innermost_first().is_empty();
+    let instrs = || f.blocks.iter().flat_map(|b| b.instrs.iter());
+    BodyShape {
+        back_edge,
+        float_mul: instrs().any(|i| {
+            matches!(i, Instr::BinOp { op: BinOp::Mul, dst, .. } if floats.contains(&f.value_ty(*dst)))
+        }),
+        jit_unsupported: instrs().any(|i| matches!(i, Instr::Prefetch { .. } | Instr::Asm { .. })),
+        has_asm: instrs().any(|i| matches!(i, Instr::Asm { .. })),
+    }
+}
+
+/// A program for the runtime that has no opcodes: its tables, its functions listed with their
+/// types and no bodies, and the module that holds the bodies as AIR, with the facts the
+/// lowering attached. Install the module with `ash_core::air_pipeline::install_overlay` over the
+/// bytecode, which must then stay where it is.
+pub struct Program {
+    pub bytecode: DecodedBytecode,
+    pub module: std::sync::Arc<ash_nair::info::NairModule>,
+}
+
+/// The program `lowered` is, which starts in the function `entry`.
+pub fn program(module: &Module, lowered: &[Lowered], entry: u32) -> Result<Program> {
+    let mut bc = tables(module);
+    let floats = float_types(module);
+    let mut bodies = Vec::new();
+    let mut fixed = Vec::new();
+    for l in lowered {
+        let mut function = l.function.clone();
+        function.float_types = floats.clone();
+        function.float_types_known = true;
+        let shape = shape_of(&function, &floats);
+        let size: usize = function.blocks.iter().map(|b| b.instrs.len() + 1).sum();
+        let mut f = HLFunction::defined_by_air(shape, size);
+        f.type_ = TypeRef(l.sig);
+        f.findex = l.findex as i32;
+        f.regs = function
+            .reg_types
+            .iter()
+            .map(|t| TypeRef(t.0 as usize))
+            .collect();
+        bc.functions.push(f);
+        fixed.push(Lowered {
+            name: l.name.clone(),
+            findex: l.findex,
+            sig: l.sig,
+            function,
+            ctor_of: l.ctor_of,
+        });
+    }
+    let nair = ash_nair::info::NairModule::new(module, &fixed);
+    for l in &fixed {
+        bodies.push((l.findex as usize, &l.function));
+    }
+    bc.note_air_bodies(&bodies);
+    bc.entrypoint = entry;
+    Ok(Program {
+        bytecode: bc,
+        module: std::sync::Arc::new(nair),
+    })
 }

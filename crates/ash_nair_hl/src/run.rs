@@ -1,0 +1,142 @@
+//! Runs a program from the typed program on the runtime, with no `.hl` file and no opcodes: the
+//! runtime's tables are built from the type table, and the bodies of the functions are the AIR
+//! the lowering made, with the facts it attached.
+
+use std::path::Path;
+use std::sync::Arc;
+
+use ash_core::air_pipeline::install_overlay;
+use ash_core::native_lib::{self, NativeFunctionResolver};
+use ash_interp::interpreter::{HLInterpreter, TierPreset, TieredConfig};
+use ash_nair::lower::Module;
+use ash_tast::Tast;
+use ash_tast::format::{NONE, field_flag};
+
+use crate::Program;
+
+/// Lowers the program in `tast_bytes`, which starts in the static function `entry`, a
+/// `Class.method`: the start-up function that makes the class and enum values, then the entry.
+pub fn compile(tast_bytes: &[u8], entry: &str) -> crate::Result<Program> {
+    let tast = Tast::parse(tast_bytes).map_err(|e| format!("not a TAST file: {e}"))?;
+    let (class, method) = entry.rsplit_once('.').ok_or("the entry is Class.method")?;
+    let mut module = Module::new(tast);
+    let c = module
+        .types
+        .class_id(class)
+        .ok_or_else(|| format!("no class {class}"))?;
+    let rec = tast.classes()[c as usize];
+    let field = (rec.fields_first.get()..rec.fields_first.get() + rec.fields_count.get())
+        .find(|f| {
+            let fr = &tast.fields()[*f as usize];
+            tast.opt_string(fr.name) == Some(method)
+                && fr.flags.get() & field_flag::STATIC != 0
+                && fr.func.get() != NONE
+        })
+        .ok_or_else(|| format!("no static function {entry}"))?;
+    let init = module
+        .lower_init_with_types(Some(field))
+        .map_err(|e| format!("the start-up: {e}"))?;
+    let mut lowered = module
+        .lower_all(&[field])
+        .map_err(|e| format!("lowering: {e}"))?;
+    let start = init.findex;
+    lowered.push(init);
+    // the method tables name methods the program never calls: they are stubs
+    let stubs = module
+        .stubs_for_layouts(&lowered)
+        .map_err(|e| format!("the method tables: {e}"))?;
+    lowered.extend(stubs);
+    // `NAIR_RUN_DUMP=<findex>` prints that function as lowered; `all` lists every one
+    if let Ok(which) = std::env::var("NAIR_RUN_DUMP") {
+        for l in &lowered {
+            if which == "shl" {
+                for b in &l.function.blocks {
+                    for i in &b.instrs {
+                        if let air::v2::ir::Instr::BinOp {
+                            op: air::v2::ir::BinOp::Shl,
+                            a,
+                            b,
+                            ..
+                        } = i
+                        {
+                            eprintln!(
+                                "{} {}: shl {:?} {:?}",
+                                l.findex,
+                                l.name,
+                                module.types.table.types[l.function.value_ty(*a).0 as usize],
+                                module.types.table.types[l.function.value_ty(*b).0 as usize]
+                            );
+                        }
+                    }
+                }
+            } else if which == "all" {
+                eprintln!("{} {}", l.findex, l.name);
+            } else if which.parse() == Ok(l.findex) {
+                eprintln!("{}\n{}", l.name, l.function.dump());
+            }
+        }
+    }
+    crate::program(&module, &lowered, start)
+}
+
+/// How much of the runtime's ladder the program runs on.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Engines {
+    /// The AIR walker alone.
+    Interp,
+    /// The walker, promoting hot functions as the runtime does for any program.
+    Tiered,
+    /// The walker, promoting each function at its first call.
+    Eager,
+    /// Every function compiled before its first call.
+    Compiled,
+}
+
+/// Starts `program` on the runtime. `beside` is the directory its libraries are looked for in.
+pub fn run(program: Program, beside: &Path, engines: Engines) -> anyhow::Result<()> {
+    // a path that names the program, for the runtime's choices that read the directory
+    let name = beside.join("nair.hl");
+    native_lib::choose_std_linkage(&name);
+    native_lib::init_std_library()?;
+    // the hashes of names are the runtime's, which is up now
+    let mut tables = program.bytecode;
+    ash_core::bytecode::finish_types(&mut tables.types);
+    let bytecode = Arc::new(tables);
+    let _overlay = install_overlay(&bytecode, program.module.clone());
+    // `NAIR_RUN_OPT=<findex>` prints that function as the engines get it, after the passes
+    if let Some(findex) = std::env::var("NAIR_RUN_OPT")
+        .ok()
+        .and_then(|v| v.parse::<i32>().ok())
+    {
+        let module = ash_core::air_pipeline::AshModule::new(&bytecode);
+        if let Some(f) = bytecode.functions.iter().find(|f| f.findex == findex) {
+            let cfg = ash_core::air_pipeline::interpreter_config_for(f);
+            match ash_core::air_pipeline::optimized_with_config(&module, f, cfg) {
+                Ok(o) => eprintln!("{}", o.ir.dump()),
+                Err(e) => eprintln!("the passes failed: {e:?}"),
+            }
+        }
+    }
+    let mut natives = NativeFunctionResolver::new();
+    natives.discover_and_load_libraries(beside, &bytecode.natives, true)?;
+    let mut interpreter = HLInterpreter::new(&bytecode, &natives);
+    if engines != Engines::Interp {
+        let mut config = TieredConfig {
+            enabled: true,
+            hot_reload: false,
+            ..TierPreset::Application.to_config()
+        };
+        match engines {
+            Engines::Eager => config.jit_threshold = 1,
+            Engines::Compiled => config.compiled_only = true,
+            _ => {}
+        }
+        interpreter.enable_tiered(&name, &natives, &bytecode, config)?;
+    }
+    let result = interpreter.execute_entrypoint(&bytecode, &natives);
+    interpreter.quiesce_promotions();
+    // a compile thread may still read what the interpreter owns
+    std::mem::forget(interpreter);
+    std::mem::forget(_overlay);
+    result.map(drop)
+}

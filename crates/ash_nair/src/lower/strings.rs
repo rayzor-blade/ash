@@ -148,6 +148,37 @@ impl<'m, 'a> FnLower<'m, 'a> {
             ty: t,
             reason: PinReason::RefTaken,
         });
+        self.zero_cell(id, ty);
         id
+    }
+
+    /// Starts `cell` at the zero of its type at the top of the function, as every HashLink
+    /// register starts: a native that writes through a reference to it writes into a value of the
+    /// type, and a read before any write finds zero or null.
+    fn zero_cell(&mut self, cell: CellId, ty: TypeIx) {
+        let value = self.value(ty);
+        let zero = match self.m.types.table.types[ty].clone() {
+            HlType::Void => return,
+            HlType::I32 | HlType::UI8 | HlType::UI16 | HlType::I64 => Instr::Int {
+                dst: value,
+                idx: self.m.int_index(0),
+            },
+            HlType::F32 | HlType::F64 => Instr::Float {
+                dst: value,
+                idx: self.m.float_index(0.0),
+            },
+            HlType::Bool => Instr::Bool {
+                dst: value,
+                value: false,
+            },
+            _ => Instr::Null { dst: value },
+        };
+        let entry = &mut self.f.blocks[0].instrs;
+        let at = entry
+            .iter()
+            .take_while(|i| matches!(i, Instr::Param { .. }))
+            .count();
+        entry.insert(at, Instr::CellSet { cell, src: value });
+        entry.insert(at, zero);
     }
 }

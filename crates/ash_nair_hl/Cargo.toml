@@ -4,10 +4,12 @@ version = "0.1.0"
 edition = "2024"
 authors = ["Damilare Akinlaja <dreakinlaja@gmail.com>"]
 license = "MIT"
-description = "Writes what nAIR lowers as a .hl file, so the runtime and its tiers can run it before they take AIR directly"
+description = "Runs what nAIR lowers on the runtime and its tiers, with no .hl file, and can still write one to compare with genhl"
 
 [dependencies]
 ash_nair = { path = "../ash_nair" }
 ash_tast = { path = "../ash_tast" }
 air = { path = "../air" }
 ash_core = { path = "../ash", default-features = false }
+ash_interp = { path = "../ash_interp", default-features = false }
+anyhow = { workspace = true }

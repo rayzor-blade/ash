@@ -17,6 +17,11 @@ use crate::Program;
 /// Lowers the program in `tast_bytes`, which starts in the static function `entry`, a
 /// `Class.method`: the start-up function that makes the class and enum values, then the entry.
 pub fn compile(tast_bytes: &[u8], entry: &str) -> crate::Result<Program> {
+    compile_with(tast_bytes, entry, true)
+}
+
+/// [`compile`], with the facts the typed program adds kept or left off the functions.
+pub fn compile_with(tast_bytes: &[u8], entry: &str, facts: bool) -> crate::Result<Program> {
     let tast = Tast::parse(tast_bytes).map_err(|e| format!("not a TAST file: {e}"))?;
     let (class, method) = entry.rsplit_once('.').ok_or("the entry is Class.method")?;
     let mut module = Module::new(tast);
@@ -76,7 +81,7 @@ pub fn compile(tast_bytes: &[u8], entry: &str) -> crate::Result<Program> {
             }
         }
     }
-    crate::program(&module, &lowered, start)
+    crate::program_with(&module, &lowered, start, facts)
 }
 
 /// How much of the runtime's ladder the program runs on.

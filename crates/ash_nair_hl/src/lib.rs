@@ -297,6 +297,16 @@ pub struct Program {
 
 /// The program `lowered` is, which starts in the function `entry`.
 pub fn program(module: &Module, lowered: &[Lowered], entry: u32) -> Result<Program> {
+    program_with(module, lowered, entry, true)
+}
+
+/// [`program`], with the facts the front end attached to the functions kept or taken off.
+pub fn program_with(
+    module: &Module,
+    lowered: &[Lowered],
+    entry: u32,
+    facts: bool,
+) -> Result<Program> {
     let mut bc = tables(module);
     let floats = float_types(module);
     let mut bodies = Vec::new();
@@ -330,7 +340,10 @@ pub fn program(module: &Module, lowered: &[Lowered], entry: u32) -> Result<Progr
             ctor_of: l.ctor_of,
         });
     }
-    let nair = ash_nair::info::NairModule::new(module, &fixed);
+    let mut nair = ash_nair::info::NairModule::new(module, &fixed);
+    if !facts {
+        nair = nair.without_facts();
+    }
     for l in &fixed {
         bodies.push((l.findex as usize, &l.function));
     }

@@ -106,6 +106,18 @@ impl NairModule {
         }
     }
 
+    /// The same module with the facts the front end attached taken off its functions: what the
+    /// lowering says is still there, and what the typed program adds is not. It is what a
+    /// program from bytecode has, which is how to see what the facts are worth.
+    pub fn without_facts(mut self) -> NairModule {
+        for f in self.callees.values_mut() {
+            f.facts = air::v2::facts::Facts::default();
+        }
+        self.immutable.clear();
+        self.summaries = Summaries::default();
+        self
+    }
+
     /// The fields that nothing in the function writes, and nothing it runs can, because they
     /// are written only while their object is built: by declaring class type and index.
     pub fn immutable_fields_of(&self, findex: usize) -> Option<&HashSet<(TypeRef, usize)>> {

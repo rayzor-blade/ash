@@ -46,6 +46,53 @@ use crate::types::HLFunction;
 pub use air::v2::{OptLevel as AirOptLevel, PassOptions as AirPassOptions};
 
 // ---------------------------------------------------------------------------
+// overlays: functions that are AIR
+// ---------------------------------------------------------------------------
+
+/// A module that defines function bodies as AIR, in the place of opcodes.
+pub type BodyModule = Arc<dyn ModuleInfo + Send + Sync>;
+
+fn overlays() -> &'static Mutex<HashMap<usize, BodyModule>> {
+    static OVERLAYS: OnceLock<Mutex<HashMap<usize, BodyModule>>> = OnceLock::new();
+    OVERLAYS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Keeps an overlay in place for the program it was installed for, and takes it away when it is
+/// dropped, so a program that later lives at the same address does not inherit it.
+pub struct Overlay {
+    key: usize,
+}
+
+impl Drop for Overlay {
+    fn drop(&mut self) {
+        overlays().lock().expect("overlays poisoned").remove(&self.key);
+    }
+}
+
+/// Makes `module` the source of the bodies of the functions it defines, for the program `bc`:
+/// the engines ask it for the AIR of such a function, with the facts it carries, and lower the
+/// opcodes of every other. The program's own table of functions still names them, with their
+/// types, so the runtime builds its frames and tables as it does for any program.
+///
+/// `bc` must not move while the overlay is installed.
+pub fn install_overlay(bc: &DecodedBytecode, module: BodyModule) -> Overlay {
+    let key = bc as *const DecodedBytecode as usize;
+    overlays()
+        .lock()
+        .expect("overlays poisoned")
+        .insert(key, module);
+    Overlay { key }
+}
+
+fn overlay_of(bc: &DecodedBytecode) -> Option<BodyModule> {
+    overlays()
+        .lock()
+        .expect("overlays poisoned")
+        .get(&(bc as *const DecodedBytecode as usize))
+        .cloned()
+}
+
+// ---------------------------------------------------------------------------
 // ModuleInfo
 // ---------------------------------------------------------------------------
 
@@ -82,6 +129,8 @@ pub struct AshModule<'b> {
     disk: Option<Arc<crate::air_disk_cache::ModuleCache>>,
     dependencies: Option<Arc<Mutex<std::collections::BTreeSet<usize>>>>,
     integer_dependencies: Option<Arc<Mutex<BTreeMap<usize, Option<i32>>>>>,
+    /// The module that defines some functions as AIR; see [`install_overlay`].
+    overlay: Option<BodyModule>,
 }
 
 impl<'b> AshModule<'b> {
@@ -110,6 +159,16 @@ impl<'b> AshModule<'b> {
             disk,
             dependencies: None,
             integer_dependencies: None,
+            overlay: overlay_of(bc),
+        }
+    }
+
+    /// The AIR of function `findex`, when the overlay defines it. It is the function as lowered,
+    /// with the facts the front end attached.
+    pub(crate) fn overlay_body(&self, findex: usize) -> Option<Function> {
+        match self.overlay.as_ref()?.callee(findex)? {
+            CalleeBody::Air(body) => Some(*body),
+            _ => None,
         }
     }
 
@@ -152,6 +211,7 @@ impl<'b> AshModule<'b> {
             disk: self.disk.clone(),
             dependencies: self.dependencies.clone(),
             integer_dependencies: self.integer_dependencies.clone(),
+            overlay: self.overlay.clone(),
         }
     }
 
@@ -603,6 +663,14 @@ impl AshModule<'_> {
             .get(&findex);
         if cached.is_some() {
             return Ok(cached.unwrap());
+        }
+        if let Some(body) = self.overlay_body(findex) {
+            let bytes = body.allocated_bytes();
+            return Ok(self
+                .lowered
+                .lock()
+                .expect("callee cache poisoned")
+                .insert(findex, Arc::new(body), bytes));
         }
         let bare = self.without_callees_view();
         let disk_key = self.disk.as_ref().map(|disk| disk.key(f, &"lowered"));
@@ -1134,10 +1202,13 @@ pub fn interpreter_config_for(f: &HLFunction) -> AirConfigKey {
     if hot_reload() {
         return AirConfigKey::interpreter();
     }
-    let has_back_edge = f
-        .ops()
-        .iter()
-        .any(|op| air::opcode_info::jump_offset(op).is_some_and(|d| d < 0));
+    let has_back_edge = match f.recorded_shape().filter(|_| f.is_air_defined()) {
+        Some(shape) => shape.back_edge,
+        None => f
+            .ops()
+            .iter()
+            .any(|op| air::opcode_info::jump_offset(op).is_some_and(|d| d < 0)),
+    };
     let shared = match interp_policy() {
         InterpPolicy::BackEdge => has_back_edge,
         InterpPolicy::OsrEligible => {
@@ -1147,9 +1218,11 @@ pub fn interpreter_config_for(f: &HLFunction) -> AirConfigKey {
             // as `RefTaken`; a `Trap` is a live catch region across the
             // transfer. Either one means no entry will ever be built here,
             // whatever the loop does.
+            // an AIR body has no opcodes to read; the analysis refuses what cannot be entered
             has_back_edge
-                && !has_opcode(f, |op| matches!(op, air::opcodes::Opcode::Ref { .. }))
-                && !has_opcode(f, |op| matches!(op, air::opcodes::Opcode::Trap { .. }))
+                && (f.is_air_defined()
+                    || (!has_opcode(f, |op| matches!(op, air::opcodes::Opcode::Ref { .. }))
+                        && !has_opcode(f, |op| matches!(op, air::opcodes::Opcode::Trap { .. }))))
         }
         InterpPolicy::Demand => {
             has_back_edge
@@ -1429,7 +1502,13 @@ pub fn optimize_full(
     // plausible-looking opcodes, and the corruption only surfaces as a wrong
     // answer at run time in whichever engine consumed them.
     let began = std::time::Instant::now();
-    stage!(Stage::Verify, verify(&ir));
+    stage!(Stage::Verify, {
+        let verified = verify(&ir);
+        if verified.is_err() && std::env::var_os("ASH_AIR_DUMP_REJECTED").is_some() {
+            eprintln!("[air] rejected findex={}\n{}", f.findex, ir.dump());
+        }
+        verified
+    });
 
     let out = stage!(Stage::Serialize, serialize(&ir));
     if let Some(disk) = &m.disk { disk.timing(0, 0, began.elapsed().as_nanos()); }
@@ -1469,7 +1548,10 @@ pub fn prepare_ir(
 
     let mut ir = stage!(
         Stage::Lower,
-        lower_with_positions(f.ops(), &reg_types_of(f), m, positions_of(f))
+        match m.overlay_body(f.findex as usize) {
+            Some(body) => Ok(body),
+            None => lower_with_positions(f.ops(), &reg_types_of(f), m, positions_of(f)),
+        }
     )
     .with_findex(f.findex as usize);
 
@@ -1482,7 +1564,13 @@ pub fn prepare_ir(
 
     // The consumer executes this IR directly, so verification is the only
     // thing standing between a pass bug and a wrong answer at run time.
-    stage!(Stage::Verify, verify(&ir));
+    stage!(Stage::Verify, {
+        let verified = verify(&ir);
+        if verified.is_err() && std::env::var_os("ASH_AIR_DUMP_REJECTED").is_some() {
+            eprintln!("[air] rejected findex={}\n{}", f.findex, ir.dump());
+        }
+        verified
+    });
 
     Ok((ir, report))
 }

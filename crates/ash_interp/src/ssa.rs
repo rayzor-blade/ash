@@ -443,7 +443,9 @@ impl Cache {
         // ASH_AIR_ALL retains an explicit full-SSA comparison mode. A body
         // the optimizer could fuse a multiply-add in is prepared regardless;
         // see `may_fuse`.
+        // a function that is AIR has no opcodes to run instead, so it is always prepared
         if crate::air::skip_loop_free()
+            && !raw.is_air_defined()
             && !crate::air::has_back_edge(bc, raw)
             && !crate::air::may_fuse(bc, raw)
         {
@@ -472,6 +474,13 @@ impl Cache {
             match ash_core::air_pipeline::optimized_with_config(view, raw, air_cfg) {
                 Ok(optimized) => match unsupported(&optimized.ir) {
                     Some(what) => {
+                        if raw.is_air_defined() {
+                            panic!(
+                                "findex {} {} is AIR and uses {what}, which the walker does not implement",
+                                raw.findex,
+                                raw.name()
+                            );
+                        }
                         if logging() {
                             eprintln!(
                                 "[ssa] findex={} {}: raw opcodes ({what} not implemented)",
@@ -556,6 +565,13 @@ impl Cache {
                     }
                 },
                 Err(e) => {
+                    if raw.is_air_defined() {
+                        panic!(
+                            "findex {} {} is AIR and cannot be prepared: {e}",
+                            raw.findex,
+                            raw.name()
+                        );
+                    }
                     // A refusal is a missed optimization, not a wrong answer.
                     if logging() {
                         eprintln!("[ssa] falling back to raw opcodes: {e}");

@@ -274,6 +274,10 @@ pub struct FunctionBody {
     encoded: std::sync::Mutex<Option<EncodedBody>>,
     /// Recorded by the decoder; see [`HLFunction::shape`].
     shape: Option<BodyShape>,
+    /// Set for a function that an overlay module defines as AIR
+    /// (`air_pipeline::install_overlay`): it has no opcodes, and this is its size in
+    /// instructions, which stands where the number of ops does.
+    air_size: Option<usize>,
 }
 
 impl Clone for FunctionBody {
@@ -287,6 +291,7 @@ impl Clone for FunctionBody {
             chunks: std::sync::OnceLock::new(),
             encoded: std::sync::Mutex::new(self.lock_encoded().clone()),
             shape: self.shape,
+            air_size: self.air_size,
         }
     }
 }
@@ -506,6 +511,29 @@ pub struct HLFunction {
     pub field_ref: Option<Box<HLFunction>>,
 }
 impl HLFunction {
+    /// A function whose body is AIR in an overlay module, with no opcodes. `shape` and `size`
+    /// say of it what deciding how to run a function asks of the opcodes of any other.
+    pub fn defined_by_air(shape: BodyShape, size: usize) -> Self {
+        HLFunction {
+            body: FunctionBody {
+                shape: Some(shape),
+                air_size: Some(size),
+                ..FunctionBody::default()
+            },
+            ..HLFunction::default()
+        }
+    }
+
+    /// Whether the body is AIR in an overlay module: there are no opcodes to run.
+    pub fn is_air_defined(&self) -> bool {
+        self.body.air_size.is_some()
+    }
+
+    /// The shape the body was built with, when it was recorded.
+    pub fn recorded_shape(&self) -> Option<BodyShape> {
+        self.body.shape
+    }
+
     /// A function with this body and every other field at its default.
     pub fn with_body(ops: Vec<Opcode>, debug: Vec<i32>) -> Self {
         HLFunction {
@@ -546,7 +574,10 @@ impl HLFunction {
 
     /// How many ops the body has, without decoding it.
     pub fn op_count(&self) -> usize {
-        self.body.encoded_ops().unwrap_or_else(|| self.ops().len())
+        self.body
+            .air_size
+            .or_else(|| self.body.encoded_ops())
+            .unwrap_or_else(|| self.ops().len())
     }
 
     pub fn ops_mut(&mut self) -> &mut Vec<Opcode> {

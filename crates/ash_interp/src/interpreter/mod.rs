@@ -5810,6 +5810,11 @@ impl HLInterpreter {
             self.air.prepare(bc, func_idx);
         }
         let func = self.air.body(bc, func_idx);
+        if func.is_air_defined() {
+            return Err(anyhow!(
+                "function {func_idx} is AIR and has no opcodes to run: it needs the AIR walker, which is off"
+            ));
+        }
         if using_reloaded && env_flag!("ASH_DBG_RELOAD") {
             eprintln!(
                 "[reload-exec] func_idx={} name={} nops={} using=reloaded",

@@ -258,6 +258,10 @@ pub fn lower_function(
         .ok_or_else(|| anyhow!("findex {findex} is not a bytecode function"))?;
     let func = &bytecode.functions[func_idx];
 
+    // a function that is AIR has no opcodes to lower: this tier declines, and the walker runs it
+    if func.is_air_defined() {
+        bail!("findex {findex} is AIR and has no opcodes");
+    }
     if let Some(reason) = lowering_reject_reason(bytecode, func) {
         bail!("{reason}");
     }

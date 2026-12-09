@@ -372,7 +372,7 @@ impl BytecodeDecoder {
     ///   offset 8: i32 index       (4 bytes)
     ///   offset 12: pad            (4 bytes)  → header = 16 bytes
     ///   offset 16...: params, each aligned to its natural alignment
-    fn compute_enum_offsets(types: &mut [HLType], pointer_size: usize) {
+    pub(crate) fn compute_enum_offsets(types: &mut [HLType], pointer_size: usize) {
         // Build a lookup: type_index → (size, alignment) for fast access.
         // Must snapshot before mutating, so collect kinds first.
         let kinds: Vec<hl::hl_type_kind> = types.iter().map(|t| t.kind).collect();
@@ -1464,6 +1464,8 @@ pub struct BodyFacts {
     /// Every function that reads the call stack: calls one of the natives
     /// that return it, directly or through the functions it calls.
     pub stack_readers: std::collections::HashSet<usize>,
+    /// How many call sites and static closures name each function, for the bodies that are AIR.
+    pub call_sites: std::collections::HashMap<usize, u32>,
     /// Static calls `(caller, callee)` noted since the last `finish`.
     calls: Vec<(u32, u32)>,
 }
@@ -1490,6 +1492,26 @@ impl BodyFacts {
             for &caller in callers.get(&f).into_iter().flatten() {
                 if self.stack_readers.insert(caller as usize) {
                     work.push(caller);
+                }
+            }
+        }
+    }
+
+    /// What an AIR body of function `findex` says: its calls, static closures and allocations.
+    pub fn note_air(&mut self, findex: usize, f: &air::v2::Function) {
+        use air::v2::Instr;
+        for block in &f.blocks {
+            for i in &block.instrs {
+                match i {
+                    Instr::Call { fun, .. } | Instr::StaticClosure { fun, .. } => {
+                        self.called.insert(*fun);
+                        self.calls.push((findex as u32, *fun as u32));
+                        *self.call_sites.entry(*fun).or_insert(0) += 1;
+                    }
+                    Instr::New { dst } => {
+                        self.instantiated.insert(f.value_ty(*dst).0 as usize);
+                    }
+                    _ => {}
                 }
             }
         }
@@ -1527,6 +1549,28 @@ pub fn field_hash(name: &str) -> i32 {
     let mut utf16 = str_to_uchar_ptr(name);
     utf16.push(0);
     unsafe { __hlp_hash_gen(utf16.as_ptr(), true) }
+}
+
+/// Works out what a type table built in memory lacks, as the decoder does for a file's: the hash
+/// of each field name and method name, and the layout of each enum constructor. The hashes are
+/// the runtime's, so this runs once the runtime is up.
+pub fn finish_types(types: &mut [HLType]) {
+    for t in types.iter_mut() {
+        if let Some(obj) = t.obj.as_mut() {
+            for f in &mut obj.fields {
+                f.hashed_name = field_hash(&f.name);
+            }
+            for p in &mut obj.proto {
+                p.hashed_name = field_hash(&p.name);
+            }
+        }
+        if let Some(virt) = t.virt.as_mut() {
+            for f in &mut virt.fields {
+                f.hashed_name = field_hash(&f.name);
+            }
+        }
+    }
+    BytecodeDecoder::compute_enum_offsets(types, std::mem::size_of::<usize>());
 }
 
 impl DecodedBytecode {
@@ -1577,7 +1621,11 @@ impl DecodedBytecode {
     /// whole module. Only the ones that say which function they reach: a call
     /// through a vtable, a method slot or a closure value is not counted.
     pub fn static_call_sites(&self) -> std::collections::HashMap<usize, u32> {
-        let mut sites = std::collections::HashMap::new();
+        // the bodies that are AIR were counted when their facts were made
+        let mut sites = self
+            .body_facts
+            .get()
+            .map_or_else(Default::default, |facts| facts.call_sites.clone());
         for f in &self.functions {
             for op in f.ops() {
                 match op {
@@ -1625,6 +1673,23 @@ impl DecodedBytecode {
             facts.finish(&self.natives);
             facts
         })
+    }
+
+    /// Records what the bodies that are AIR say, with the facts of the others: their calls, the
+    /// types they allocate, and the functions that read the call stack.
+    pub fn note_air_bodies(&mut self, bodies: &[(usize, &air::v2::Function)]) {
+        let gathered = self.body_facts.get().is_some();
+        let mut facts = self.body_facts.take().unwrap_or_default();
+        if !gathered {
+            for f in &self.functions {
+                facts.note(f);
+            }
+        }
+        for (findex, body) in bodies {
+            facts.note_air(*findex, body);
+        }
+        facts.finish(&self.natives);
+        self.body_facts = std::sync::OnceLock::from(facts);
     }
 
     /// Whether function `findex` reads the call stack; see

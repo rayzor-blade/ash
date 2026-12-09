@@ -19,338 +19,25 @@ use air::v2::ir::*;
 use ash_tast::Tast;
 use ash_tast::format::*;
 
-use crate::build::TypeBuilder;
 use crate::hl::{HlType, TypeIx};
 
 mod anons;
 mod arrays;
+mod closures;
 mod init;
 mod intrinsics;
 mod methods;
+mod module;
 mod nulls;
 mod objects;
 mod statics;
 mod strings;
 
+pub use self::module::{Constant, Lowered, Module, Native};
+
 pub type Result<T> = std::result::Result<T, String>;
 
-/// A lowered function and where it belongs in the module.
-pub struct Lowered {
-    pub name: String,
-    pub findex: u32,
-    /// The function's type.
-    pub sig: TypeIx,
-    pub function: Function,
-    /// The class this function is the constructor of.
-    pub ctor_of: Option<u32>,
-}
 
-/// The parts of a function a call of it, or a stub for it, needs: see [`Module::lower_field`].
-struct FieldHeader {
-    class: String,
-    name: String,
-    findex: u32,
-    sig: TypeIx,
-    this_ty: Option<(TypeIx, u32)>,
-}
-
-/// A constant object the module holds in a global: a string literal.
-#[derive(Clone, Copy, Debug)]
-pub struct Constant {
-    pub global: u32,
-    /// The text, as an index into the module's string pool.
-    pub text: usize,
-}
-
-/// A function the runtime provides, which the module calls.
-#[derive(Clone, Debug)]
-pub struct Native {
-    pub lib: String,
-    pub name: String,
-    /// The function type.
-    pub ty: TypeIx,
-    pub findex: u32,
-}
-
-/// The module being built: its types, and the constant pools the instructions index.
-pub struct Module<'a> {
-    pub types: TypeBuilder<'a>,
-    tast: Tast<'a>,
-    pub natives: Vec<Native>,
-    requested: HashSet<u32>,
-    pending: Vec<u32>,
-    /// The functions some lowered body calls.
-    called: HashSet<u32>,
-    /// The functions a call through a method table may run, by the receiver's type and the slot.
-    pub table_calls: HashMap<(TypeRef, usize), Vec<usize>>,
-    pub ints: Vec<i32>,
-    int_at: HashMap<i32, usize>,
-    pub floats: Vec<f64>,
-    float_at: HashMap<u64, usize>,
-    pub strings: Vec<String>,
-    string_at: HashMap<String, usize>,
-    /// The global that holds each string literal's `String` object, and the constants to put in
-    /// them when the module starts.
-    string_globals: HashMap<String, u32>,
-    pub constants: Vec<Constant>,
-}
-
-impl<'a> Module<'a> {
-    pub fn new(tast: Tast<'a>) -> Module<'a> {
-        Module {
-            types: TypeBuilder::new(tast),
-            tast,
-            natives: Vec::new(),
-            requested: HashSet::new(),
-            pending: Vec::new(),
-            called: HashSet::new(),
-            table_calls: HashMap::new(),
-            ints: Vec::new(),
-            int_at: HashMap::new(),
-            floats: Vec::new(),
-            float_at: HashMap::new(),
-            strings: Vec::new(),
-            string_at: HashMap::new(),
-            string_globals: HashMap::new(),
-            constants: Vec::new(),
-        }
-    }
-
-    fn int_index(&mut self, v: i32) -> usize {
-        if let Some(i) = self.int_at.get(&v) {
-            return *i;
-        }
-        self.ints.push(v);
-        self.int_at.insert(v, self.ints.len() - 1);
-        self.ints.len() - 1
-    }
-
-    fn float_index(&mut self, v: f64) -> usize {
-        if let Some(i) = self.float_at.get(&v.to_bits()) {
-            return *i;
-        }
-        self.floats.push(v);
-        self.float_at.insert(v.to_bits(), self.floats.len() - 1);
-        self.floats.len() - 1
-    }
-
-    /// Asks for the function a field holds to be lowered, if it has not been asked for.
-    fn string_index(&mut self, text: &str) -> usize {
-        if let Some(i) = self.string_at.get(text) {
-            return *i;
-        }
-        self.strings.push(text.to_owned());
-        self.string_at.insert(text.to_owned(), self.strings.len() - 1);
-        self.strings.len() - 1
-    }
-
-    /// The global that holds the `String` constant `text`, made on first use.
-    fn string_global(&mut self, text: &str, ty: TypeIx) -> u32 {
-        if let Some(g) = self.string_globals.get(text) {
-            return *g;
-        }
-        let global = self.types.table.globals.len() as u32;
-        self.types.table.globals.push((String::new(), ty));
-        let text_ix = self.string_index(text);
-        self.string_globals.insert(text.to_owned(), global);
-        self.constants.push(Constant {
-            global,
-            text: text_ix,
-        });
-        global
-    }
-
-    fn request(&mut self, field: u32) {
-        if self.requested.insert(field) {
-            self.pending.push(field);
-        }
-    }
-
-    fn add_native(&mut self, lib: String, name: String, ty: TypeIx, findex: u32) {
-        if !self.natives.iter().any(|n| n.findex == findex) {
-            self.natives.push(Native {
-                lib,
-                name,
-                ty,
-                findex,
-            });
-        }
-    }
-
-    /// Lowers `entry` and every function it calls that has a body, and notes the natives.
-    pub fn lower_program(&mut self, entry: u32) -> Result<Vec<Lowered>> {
-        self.lower_all(&[entry])
-    }
-
-    /// Lowers each of `entries` and the functions they call. Every function a body names must
-    /// end up defined, by a body or a native; one that only a layout names (a method in an
-    /// object's method table that no lowered call reaches) is left out.
-    pub fn lower_all(&mut self, entries: &[u32]) -> Result<Vec<Lowered>> {
-        for entry in entries {
-            self.request(*entry);
-        }
-        let mut out = Vec::new();
-        while let Some(f) = self.pending.pop() {
-            let lowered = self.lower_field(f).map_err(|why| {
-                let owner = self.tast.fields()[f as usize].owner.get();
-                format!(
-                    "{}.{}: {why}",
-                    self.types.class_name(owner),
-                    self.types.field_name(f)
-                )
-            })?;
-            out.push(lowered);
-        }
-        let defined: HashSet<u32> = out
-            .iter()
-            .map(|l| l.findex)
-            .chain(self.natives.iter().map(|n| n.findex))
-            .collect();
-        for findex in &self.called {
-            if !defined.contains(findex) {
-                let (class, name) = &self.types.fun_names[*findex as usize];
-                return Err(format!("{class}.{name} is called but not lowered"));
-            }
-        }
-        // The pool kept growing after the first function was done. An index at or past a
-        // function's base means a pass minted it, so every base is the final length, or a
-        // function that finished early would read its callees' constants as minted ones once
-        // they are inlined into it.
-        for l in &mut out {
-            l.function.int_pool_base = self.ints.len();
-        }
-        Ok(out)
-    }
-
-    /// What a call of a function needs to know of it: its name, its function index, its type
-    /// (a method's taking its object first), and the object's type and class for a method.
-    fn field_header(&mut self, field: u32) -> Result<FieldHeader> {
-        let rec = self.tast.fields()[field as usize];
-        let class = self.types.class_name(rec.owner.get()).to_owned();
-        let name = self.types.field_name(field).to_owned();
-        let findex = self.types.fun_id(&class, &name);
-        let mut sig = self.types.to_type(rec.ty.get())?;
-        let flags = rec.flags.get();
-        // a method takes its object first, which its declared type does not say
-        let this_ty = if flags & field_flag::METHOD != 0 && flags & field_flag::STATIC == 0 {
-            let owner = rec.owner.get();
-            let t = self.types.class_type(owner, &[], false, None)?;
-            if let HlType::Fun(params, ret) = self.types.table.types[sig].clone() {
-                let mut all = vec![t];
-                all.extend(params);
-                sig = self.types.table.add(HlType::Fun(all, ret));
-            }
-            Some((t, owner))
-        } else {
-            None
-        };
-        Ok(FieldHeader {
-            class,
-            name,
-            findex,
-            sig,
-            this_ty,
-        })
-    }
-
-    /// Lowers the function a field holds, naming it as calls to it do.
-    pub fn lower_field(&mut self, field: u32) -> Result<Lowered> {
-        let rec = self.tast.fields()[field as usize];
-        let func = rec.func.get();
-        if func == NONE {
-            return Err("the field has no body".into());
-        }
-        let FieldHeader {
-            class,
-            name,
-            findex,
-            sig,
-            this_ty,
-        } = self.field_header(field)?;
-        let function = FnLower::new(self, func, this_ty)?.run()?;
-        let flags = rec.flags.get();
-        let ctor_of = (name == "new" && flags & field_flag::STATIC == 0).then(|| rec.owner.get());
-        Ok(Lowered {
-            name: format!("{class}.{name}"),
-            findex,
-            sig,
-            function,
-            ctor_of,
-        })
-    }
-
-    /// A function of the field's type whose body asserts, to stand where an object's method table
-    /// names a method that nothing lowered defines: the table is part of the type, so the file
-    /// needs something there, but no call the program makes reaches it.
-    pub fn lower_stub(&mut self, field: u32) -> Result<Lowered> {
-        let FieldHeader {
-            class,
-            name,
-            findex,
-            sig,
-            ..
-        } = self.field_header(field)?;
-        let HlType::Fun(params, ret) = self.types.table.types[sig].clone() else {
-            return Err(format!("{class}.{name} is not a function"));
-        };
-        let function = FnLower::stub(self, &params, ret)?;
-        Ok(Lowered {
-            name: format!("{class}.{name}"),
-            findex,
-            sig,
-            function,
-            ctor_of: None,
-        })
-    }
-
-    /// A stub for each method that an object's method table or bindings name and that `lowered`
-    /// and the natives do not define, ready to be written into the file with the rest.
-    pub fn stubs_for_layouts(&mut self, lowered: &[Lowered]) -> Result<Vec<Lowered>> {
-        let defined: HashSet<u32> = lowered
-            .iter()
-            .map(|l| l.findex)
-            .chain(self.natives.iter().map(|n| n.findex))
-            .collect();
-        let mut named = std::collections::BTreeSet::new();
-        for o in &self.types.table.objs {
-            named.extend(o.proto.iter().map(|p| p.findex));
-            named.extend(o.bindings.iter().map(|(_, f)| *f));
-        }
-        let mut out = Vec::new();
-        for findex in named {
-            if defined.contains(&findex) {
-                continue;
-            }
-            let (class, name) = self.types.fun_names[findex as usize].clone();
-            let id = self.types.class_id(&class);
-            if name == "__string"
-                && let Some(c) = id
-            {
-                // the method the compiler adds to a class with a `toString`, for the runtime's
-                // printing of an object: it takes the object and gives the text's buffer
-                let this = self.types.class_type(c, &[], false, None)?;
-                let bytes = self.types.table.add(HlType::Bytes);
-                let sig = self.types.table.add(HlType::Fun(vec![this], bytes));
-                let function = FnLower::stub(self, &[this], bytes)?;
-                out.push(Lowered {
-                    name: format!("{class}.__string"),
-                    findex,
-                    sig,
-                    function,
-                    ctor_of: None,
-                });
-                continue;
-            }
-            let field = id
-                .and_then(|c| self.types.declared_field(c, &name))
-                .ok_or_else(|| format!("{class}.{name} is in a method table but is no field"))?;
-            out.push(self.lower_stub(field)?);
-        }
-        Ok(out)
-    }
-}
-
-/// A variable of the body: a local of the file, or a temporary the lowering made.
 /// The locals the body of `node` takes the address of with `$ref`.
 fn address_taken(tast: Tast, node: u32, out: &mut HashSet<Var>) {
     let n = *tast.node(node);
@@ -370,6 +57,7 @@ fn address_taken(tast: Tast, node: u32, out: &mut HashSet<Var>) {
     }
 }
 
+/// A variable of the body: a local of the file, or a temporary the lowering made.
 type Var = u32;
 const TEMP: Var = 0x8000_0000;
 /// `this`, which is a variable of a method like any local.
@@ -401,17 +89,34 @@ struct FnLower<'m, 'a> {
     /// written there, instead of being SSA values.
     address_taken: HashSet<Var>,
     cell_of: HashMap<Var, CellId>,
+    /// What a function expression's first argument holds, for the body of that expression.
+    captures: Option<closures::Captures>,
+    /// The environment that argument is, when it is one.
+    env: Option<ValueId>,
 }
 
 impl<'m, 'a> FnLower<'m, 'a> {
     fn new(m: &'m mut Module<'a>, func: u32, this: Option<(TypeIx, u32)>) -> Result<Self> {
+        FnLower::new_in(m, func, this, None)
+    }
+
+    /// The lowering of `func`, a method, with `this`, or a function expression, with what it
+    /// captures.
+    fn new_in(
+        m: &'m mut Module<'a>,
+        func: u32,
+        this: Option<(TypeIx, u32)>,
+        captures: Option<&closures::Captures>,
+    ) -> Result<Self> {
         let this_ty = this.map(|(t, _)| t);
         let this_class = this.map(|(_, c)| c);
         let tast = m.tast;
         let rec = tast.funcs()[func as usize];
         let ret_ty = m.types.to_type(rec.ret.get())?;
+        let env_ty = captures.filter(|c| !c.vars.is_empty()).map(|c| c.ty);
         let mut param_tys = Vec::new();
         param_tys.extend(this_ty);
+        param_tys.extend(env_ty);
         for p in tast.func_params(&rec) {
             let local = tast.locals()[p.local.get() as usize];
             param_tys.push(m.types.to_type(local.ty.get())?);
@@ -438,6 +143,8 @@ impl<'m, 'a> FnLower<'m, 'a> {
             this_class,
             address_taken: HashSet::new(),
             cell_of: HashMap::new(),
+            captures: None,
+            env: None,
         };
         if rec.root.get() != NONE {
             address_taken(tast, rec.root.get(), &mut s.address_taken);
@@ -446,12 +153,28 @@ impl<'m, 'a> FnLower<'m, 'a> {
         let entry = s.new_block();
         s.seal(entry);
         s.cur = Some(entry);
-        let offset = usize::from(this_ty.is_some());
+        let offset = usize::from(this_ty.is_some()) + usize::from(env_ty.is_some());
         if let Some(t) = this_ty {
             let v = s.f.new_value(TypeRef(t as u32), 0);
             s.emit(Instr::Param { dst: v, reg: 0 });
             s.var_ty.insert(THIS, t);
             s.write_var(THIS, entry, v);
+        }
+        if let (Some(t), Some(c)) = (env_ty, captures) {
+            let at = usize::from(this_ty.is_some());
+            let v = s.f.new_value(TypeRef(t as u32), at as u32);
+            s.emit(Instr::Param {
+                dst: v,
+                reg: at as u32,
+            });
+            if c.group {
+                s.env = Some(v);
+                s.captures = Some(c.clone());
+            } else {
+                // the one captured local is the argument itself
+                s.var_ty.insert(c.vars[0], t);
+                s.write_var(c.vars[0], entry, v);
+            }
         }
         for (i, p) in tast.func_params(&rec).iter().enumerate() {
             let at = i + offset;
@@ -514,6 +237,8 @@ impl<'m, 'a> FnLower<'m, 'a> {
             this_class: None,
             address_taken: HashSet::new(),
             cell_of: HashMap::new(),
+            captures: None,
+            env: None,
         };
         let entry = s.new_block();
         s.seal(entry);
@@ -613,6 +338,10 @@ impl<'m, 'a> FnLower<'m, 'a> {
     // ---- SSA construction
 
     fn write_var(&mut self, var: Var, b: BlockId, v: ValueId) {
+        if let Some(slot) = self.captures.as_ref().and_then(|c| c.slot(var)) {
+            self.write_captured(slot, v);
+            return;
+        }
         if self.address_taken.contains(&var) {
             let cell = self.cell_for(var);
             self.emit(Instr::CellSet { cell, src: v });
@@ -640,6 +369,13 @@ impl<'m, 'a> FnLower<'m, 'a> {
     }
 
     fn read_var(&mut self, var: Var, b: BlockId) -> Result<ValueId> {
+        if let Some(slot) = self.captures.as_ref().and_then(|c| c.slot(var)) {
+            let ty = *self
+                .var_ty
+                .get(&var)
+                .ok_or_else(|| format!("a variable read before its declaration (local {var})"))?;
+            return self.read_captured(slot, ty);
+        }
         if self.address_taken.contains(&var) {
             let ty = *self
                 .var_ty
@@ -918,6 +654,7 @@ impl<'m, 'a> FnLower<'m, 'a> {
             node_kind::ARRAY_DECL => self.array_literal(&n),
             node_kind::OBJECT_DECL => self.object_literal(&n),
             node_kind::NEW => self.new_object(&n),
+            node_kind::FUNCTION => self.function_value(&n),
             node_kind::LOCAL => {
                 let local = n.a.get();
                 let b = self.cur.unwrap();
@@ -1049,6 +786,9 @@ impl<'m, 'a> FnLower<'m, 'a> {
             return self.super_constructor(&ids[1..]);
         }
         if callee.kind == node_kind::FIELD && callee.a.get() == field_access::INSTANCE {
+            if self.holds_function(&callee) {
+                return self.closure_call(&ids);
+            }
             return self.method_call(&ids, &callee);
         }
         if callee.kind == node_kind::IDENT {
@@ -1056,6 +796,18 @@ impl<'m, 'a> FnLower<'m, 'a> {
             if name.starts_with('$') {
                 return self.intrinsic(name, &ids[1..], n.ty.get());
             }
+        }
+        let holds_value = callee.kind == node_kind::FIELD
+            && callee.a.get() == field_access::STATIC
+            && self.holds_function(&callee);
+        let value_callee = holds_value
+            || matches!(
+                callee.kind,
+                node_kind::LOCAL | node_kind::PARENTHESIS | node_kind::CALL | node_kind::CAST
+            )
+            || (callee.kind == node_kind::FIELD && callee.a.get() == field_access::ANON);
+        if value_callee {
+            return self.closure_call(&ids);
         }
         if callee.kind != node_kind::FIELD || callee.a.get() != field_access::STATIC {
             let kind = NODE_KINDS

@@ -24,6 +24,10 @@ pub enum Val {
     Arr(usize),
     /// A reference to a cell, by its place in the heap.
     Ref(usize),
+    /// An enum value, by its place in the heap.
+    Enum(usize),
+    /// A closure, by its place in the heap.
+    Fun(usize),
     /// What a void call returns, and null.
     Void,
 }
@@ -49,6 +53,8 @@ pub struct Program<'a> {
     pub natives: HashMap<usize, String>,
     /// The fields of each structure type, by structure.
     pub virts: Vec<Vec<(String, usize)>>,
+    /// The enum types, by enum.
+    pub enums: Vec<crate::hl::EnumType>,
 }
 
 impl<'a> Program<'a> {
@@ -78,6 +84,7 @@ impl<'a> Program<'a> {
             constants: Vec::new(),
             natives: HashMap::new(),
             virts: table.virts.clone(),
+            enums: table.enums.clone(),
         }
     }
 
@@ -161,6 +168,10 @@ pub struct Heap {
     arrays: Vec<Vec<Val>>,
     /// The registers whose address was taken: one slot each, for as long as the heap lives.
     cells: Vec<Val>,
+    /// The fields of each enum value.
+    enums: Vec<Vec<Val>>,
+    /// The function of each closure, and the value it is bound to.
+    closures: Vec<(usize, Option<Val>)>,
     /// The fields set by name on dynamic objects, by object and string index.
     dynamic: HashMap<(usize, usize), Val>,
     /// What the program printed with `sys_print`.
@@ -541,6 +552,77 @@ fn call(
                         .ok_or_else(|| format!("type {ty} has no virtual slot {field}"))?;
                     vals[dst.idx()] =
                         Some(call(p, target as usize, &argv, steps, heap, depth + 1)?);
+                }
+                Instr::EnumAlloc { dst, construct } => {
+                    let ty = f.values[dst.idx()].ty.0 as usize;
+                    let Some(HlType::Enum(e)) = p.types.get(ty) else {
+                        return Err(format!("type {ty} is not an enum"));
+                    };
+                    let fields = p.enums[*e]
+                        .fields
+                        .get(*construct)
+                        .ok_or("an enum construct that does not exist")?
+                        .1
+                        .len();
+                    heap.enums.push(vec![Val::Void; fields]);
+                    vals[dst.idx()] = Some(Val::Enum(heap.enums.len() - 1));
+                }
+                Instr::SetEnumField {
+                    value, field, src, ..
+                } => {
+                    let Val::Enum(e) = get(&vals, *value)? else {
+                        return Err("an enum field set on a value that is no enum".into());
+                    };
+                    let v = get(&vals, *src)?;
+                    *heap.enums[e]
+                        .get_mut(*field)
+                        .ok_or("an enum field that does not exist")? = v;
+                }
+                Instr::EnumField {
+                    dst, value, field, ..
+                } => {
+                    let Val::Enum(e) = get(&vals, *value)? else {
+                        return Err("an enum field read from a value that is no enum".into());
+                    };
+                    vals[dst.idx()] = Some(
+                        *heap.enums[e]
+                            .get(*field)
+                            .ok_or("an enum field that does not exist")?,
+                    );
+                }
+                Instr::StaticClosure { dst, fun } => {
+                    heap.closures.push((*fun, None));
+                    vals[dst.idx()] = Some(Val::Fun(heap.closures.len() - 1));
+                }
+                Instr::InstanceClosure { dst, fun, obj } => {
+                    let bound = get(&vals, *obj)?;
+                    heap.closures.push((*fun, Some(bound)));
+                    vals[dst.idx()] = Some(Val::Fun(heap.closures.len() - 1));
+                }
+                Instr::VirtualClosure { dst, obj, field } => {
+                    let bound = get(&vals, *obj)?;
+                    let Val::Obj(h) = bound else {
+                        return Err("a virtual closure of null".into());
+                    };
+                    let ty = heap.objects[h].0;
+                    let target = *p
+                        .vtables
+                        .get(&ty)
+                        .and_then(|v| v.get(*field))
+                        .ok_or_else(|| format!("type {ty} has no virtual slot {field}"))?;
+                    heap.closures.push((target as usize, Some(bound)));
+                    vals[dst.idx()] = Some(Val::Fun(heap.closures.len() - 1));
+                }
+                Instr::CallClosure { dst, fun, args: a } => {
+                    let Val::Fun(c) = get(&vals, *fun)? else {
+                        return Err("a call of a value that is no closure".into());
+                    };
+                    let (target, bound) = heap.closures[c];
+                    let mut argv: Vec<Val> = bound.into_iter().collect();
+                    for v in a {
+                        argv.push(get(&vals, *v)?);
+                    }
+                    vals[dst.idx()] = Some(call(p, target, &argv, steps, heap, depth + 1)?);
                 }
                 Instr::New { dst } => {
                     let ty = f.values[dst.idx()].ty.0 as usize;

@@ -91,6 +91,9 @@ impl<'m, 'a> FnLower<'m, 'a> {
         if let Some(read) = self.dynamic_array_length(n)? {
             return Ok(read);
         }
+        if let Some(read) = self.method_value(n)? {
+            return Ok(read);
+        }
         let Some((obj, slot)) = self.field_target(n)? else {
             return Ok(None);
         };

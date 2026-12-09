@@ -14,8 +14,8 @@ pub mod run;
 use ash_core::bytecode::DecodedBytecode;
 use ash_core::hl_bindings as hl;
 use ash_core::types::{
-    AirBody, HLConstant, HLEnumConstruct, HLFunction, HLNative, HLObjField, HLObjProto, HLType, HLTypeEnum,
-    HLTypeFun, HLTypeObj, HLTypeVirtual, TypeRef,
+    AirBody, HLConstant, HLEnumConstruct, HLFunction, HLNative, HLObjField, HLObjProto, HLType,
+    HLTypeEnum, HLTypeFun, HLTypeObj, HLTypeVirtual, TypeRef,
 };
 use ash_nair::hl::{HlType, ObjType};
 use ash_nair::lower::{Lowered, Module};
@@ -276,6 +276,8 @@ pub fn encode(bc: &DecodedBytecode) -> Result<Vec<u8>> {
 pub struct Program {
     pub bytecode: DecodedBytecode,
     pub module: ash_core::air_pipeline::BodyModule,
+    /// What each function and native is called, for a profile and a trace.
+    pub names: Vec<(u32, String)>,
 }
 
 /// The program `lowered` is, which starts in the function `entry`.
@@ -325,7 +327,18 @@ pub fn program_with(
     }
     bc.note_air_bodies(&bodies);
     bc.entrypoint = entry;
+    let names = fixed
+        .iter()
+        .map(|l| (l.findex, l.name.clone()))
+        .chain(
+            module
+                .natives
+                .iter()
+                .map(|n| (n.findex, format!("{}@{}", n.lib, n.name))),
+        )
+        .collect();
     Ok(Program {
+        names,
         bytecode: bc,
         module: std::sync::Arc::new(nair),
     })

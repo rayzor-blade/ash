@@ -311,7 +311,9 @@ dependencies = [
  "ash_core",
  "ash_interp",
  "ash_nair",
+ "ash_std",
  "ash_tast",
+ "tikv-jemallocator",
 ]
 
 [[package]]

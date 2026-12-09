@@ -128,13 +128,30 @@ pub fn run(program: Program, beside: &Path, engines: Engines) -> anyhow::Result<
 /// [`run`] with the options of how.
 pub fn run_with(program: Program, beside: &Path, options: Options) -> anyhow::Result<()> {
     let engines = options.engines;
+    // `NAIR_RUN_TIMES=1` says how long each part of starting took
+    let times = std::env::var_os("NAIR_RUN_TIMES").is_some();
+    let mut mark = std::time::Instant::now();
+    let mut lap = |what: &str| {
+        if times {
+            eprintln!(
+                "[nair_run] {what}: {:.1} ms",
+                mark.elapsed().as_secs_f64() * 1000.0
+            );
+        }
+        mark = std::time::Instant::now();
+    };
     // a path that names the program, for the runtime's choices that read the directory
     let name = beside.join("nair.hl");
     native_lib::choose_std_linkage(&name);
     native_lib::init_std_library()?;
     // the hashes of names are the runtime's, which is up now
+    lap("runtime up");
+    if ash_core::profile::enabled() {
+        ash_core::profile::set_static_names(program.names.iter().cloned());
+    }
     let mut tables = program.bytecode;
     ash_core::bytecode::finish_types(&mut tables.types);
+    lap("types finished");
     let mut module = program.module;
     // the same fusion of allocations the `ash` command makes of a program, here over AIR
     if options.tree_fusion && ash_core::tree_fusion::enabled() {
@@ -154,6 +171,7 @@ pub fn run_with(program: Program, beside: &Path, options: Options) -> anyhow::Re
             Err(_) => {}
         }
     }
+    lap("tree fusion");
     let bytecode = Arc::new(tables);
     let _overlay = install_overlay(&bytecode, module);
     // `NAIR_RUN_OPT=<findex>` prints that function as the engines get it, after the passes
@@ -172,7 +190,9 @@ pub fn run_with(program: Program, beside: &Path, options: Options) -> anyhow::Re
     }
     let mut natives = NativeFunctionResolver::new();
     natives.discover_and_load_libraries(beside, &bytecode.natives, true)?;
+    lap("natives");
     let mut interpreter = HLInterpreter::new(&bytecode, &natives);
+    lap("interpreter");
     if engines != Engines::Interp {
         let mut config = TieredConfig {
             enabled: true,
@@ -190,7 +210,12 @@ pub fn run_with(program: Program, beside: &Path, options: Options) -> anyhow::Re
         }
         interpreter.enable_tiered(&name, &natives, &bytecode, config)?;
     }
-    let result = interpreter.execute_entrypoint(&bytecode, &natives);
+    lap("tiers");
+    let result = {
+        let _p = ash_core::profile::scope("run");
+        interpreter.execute_entrypoint(&bytecode, &natives)
+    };
+    lap("program");
     interpreter.quiesce_promotions();
     // a compile thread may still read what the interpreter owns
     std::mem::forget(interpreter);

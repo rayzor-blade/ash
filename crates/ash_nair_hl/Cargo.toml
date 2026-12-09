@@ -17,4 +17,9 @@ ash_tast = { path = "../ash_tast" }
 air = { path = "../air" }
 ash_core = { path = "../ash", default-features = false }
 ash_interp = { path = "../ash_interp", default-features = false }
+ash_std = { path = "../../std" }
 anyhow = { workspace = true }
+
+# `nair_run` uses the allocator the `ash` command uses on Linux.
+[target.'cfg(target_os = "linux")'.dependencies]
+tikv-jemallocator = "0.6"

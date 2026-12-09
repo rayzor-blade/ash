@@ -4,7 +4,14 @@
 
 use ash_nair_hl::run::{Engines, Options, compile_with, run_with};
 
+// The same allocator the `ash` command uses on Linux, so runs of the two compare like for like.
+#[cfg(target_os = "linux")]
+#[global_allocator]
+static GLOBAL: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
+
 fn main() {
+    // `ASH_PROFILE` asks for the phases and the sampling the `ash` command reports
+    ash_core::profile::init();
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     // `--no-facts` leaves off what the typed program adds, to see what it is worth
     let facts = !args.iter().any(|a| a == "--no-facts");
@@ -30,6 +37,7 @@ fn main() {
         std::process::exit(2);
     };
     let bytes = std::fs::read(tast).expect("read the TAST file");
+    let began = std::time::Instant::now();
     let program = match compile_with(&bytes, entry, facts) {
         Ok(p) => p,
         Err(e) => {
@@ -37,6 +45,13 @@ fn main() {
             std::process::exit(1);
         }
     };
+    // `NAIR_RUN_TIMES=1` says how long lowering the typed program took, which a file never costs
+    if std::env::var_os("NAIR_RUN_TIMES").is_some() {
+        eprintln!(
+            "[nair_run] lowered in {:.1} ms",
+            began.elapsed().as_secs_f64() * 1000.0
+        );
+    }
     let beside = std::path::Path::new(tast)
         .parent()
         .map(std::path::Path::to_path_buf)
@@ -46,8 +61,24 @@ fn main() {
         tree_fusion_log,
         ..Options::new(engines)
     };
-    if let Err(e) = run_with(program, &beside, options) {
-        eprintln!("nair_run: {e:#}");
-        std::process::exit(1);
+    let code = match run_with(program, &beside, options) {
+        Ok(()) => 0,
+        Err(e) => {
+            eprintln!("nair_run: {e:#}");
+            1
+        }
+    };
+    if std::env::var_os("NAIR_RUN_TIMES").is_some() {
+        for line in ash_core::air_pipeline::pass_time_report()
+            .into_iter()
+            .chain(ash_core::air_pipeline::cache_report())
+        {
+            eprintln!("{line}");
+        }
     }
+    ash_core::profile::report();
+    // Leave as the `ash` command does, without the process's `atexit` handlers: LLVM's tear down
+    // the JIT state a promotion still running on a broker thread is using, and a program that
+    // fusion makes quick can end while one is.
+    ash_std::sys::exit_process(code)
 }

@@ -1056,6 +1056,17 @@ impl AirConfigKey {
         }
     }
 
+    /// The configuration for a function that is AIR and is only ever walked while it is cold: no
+    /// passes and no inlining, so the walker runs the AIR as lowered, as it runs the opcodes of any
+    /// other function.
+    pub fn unoptimized() -> Self {
+        Self {
+            callees: CalleeView::None,
+            level: OptLevel::O0,
+            ..Self::standard()
+        }
+    }
+
     /// The configuration the *interpreter* walks: [`standard`] with the
     /// inliner held off.
     ///
@@ -1227,6 +1238,16 @@ fn has_opcode(f: &HLFunction, pred: impl Fn(&air::opcodes::Opcode) -> bool) -> b
 /// The back edge is read off the raw opcodes on purpose: choosing the
 /// configuration cannot require the AIR that the configuration produces.
 pub fn interpreter_config_for(f: &HLFunction) -> AirConfigKey {
+    // A function that is AIR has no opcodes to run while it is cold, so the walker takes its AIR
+    // as lowered, which is what running the opcodes of any other function is, and the passes wait
+    // for the tier that compiles it. A loop can be entered by OSR, and a float multiply must
+    // round as the compiled tiers do, so those keep the configuration they have.
+    if let Some(shape) = f.recorded_shape().filter(|_| f.is_air_defined())
+        && !shape.back_edge
+        && !(fma() && shape.float_mul)
+    {
+        return AirConfigKey::unoptimized();
+    }
     // A callee inlined into a body the walker keeps across a reload is the
     // callee's OLD body for as long as that frame runs. With no inlining
     // nothing qualifies as an OSR target either, which is the trade.

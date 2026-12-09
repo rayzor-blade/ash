@@ -99,8 +99,35 @@ pub enum Engines {
     Llvm,
 }
 
+/// How a program is started.
+#[derive(Clone, Copy, Debug)]
+pub struct Options {
+    pub engines: Engines,
+    /// Fuse the allocations of recursive objects that are built and consumed at once, when the
+    /// program is in the runtime's standalone contract.
+    pub tree_fusion: bool,
+    /// Say on standard error what tree fusion did.
+    pub tree_fusion_log: bool,
+}
+
+impl Options {
+    pub fn new(engines: Engines) -> Self {
+        Options {
+            engines,
+            tree_fusion: true,
+            tree_fusion_log: false,
+        }
+    }
+}
+
 /// Starts `program` on the runtime. `beside` is the directory its libraries are looked for in.
 pub fn run(program: Program, beside: &Path, engines: Engines) -> anyhow::Result<()> {
+    run_with(program, beside, Options::new(engines))
+}
+
+/// [`run`] with the options of how.
+pub fn run_with(program: Program, beside: &Path, options: Options) -> anyhow::Result<()> {
+    let engines = options.engines;
     // a path that names the program, for the runtime's choices that read the directory
     let name = beside.join("nair.hl");
     native_lib::choose_std_linkage(&name);
@@ -108,8 +135,27 @@ pub fn run(program: Program, beside: &Path, engines: Engines) -> anyhow::Result<
     // the hashes of names are the runtime's, which is up now
     let mut tables = program.bytecode;
     ash_core::bytecode::finish_types(&mut tables.types);
+    let mut module = program.module;
+    // the same fusion of allocations the `ash` command makes of a program, here over AIR
+    if options.tree_fusion && ash_core::tree_fusion::enabled() {
+        match ash_core::tree_fusion::applicable(&tables) {
+            Ok(()) => {
+                let fused = ash_core::tree_fusion::fuse_air(&mut tables, Some(module.clone()))?;
+                if options.tree_fusion_log {
+                    for line in &fused.report {
+                        eprintln!("[tree-fusion] {line}");
+                    }
+                }
+                if let Some(overlay) = fused.overlay {
+                    module = overlay;
+                }
+            }
+            Err(e) if options.tree_fusion_log => eprintln!("[tree-fusion] not applicable: {e:#}"),
+            Err(_) => {}
+        }
+    }
     let bytecode = Arc::new(tables);
-    let _overlay = install_overlay(&bytecode, program.module.clone());
+    let _overlay = install_overlay(&bytecode, module);
     // `NAIR_RUN_OPT=<findex>` prints that function as the engines get it, after the passes
     if let Some(findex) = std::env::var("NAIR_RUN_OPT")
         .ok()

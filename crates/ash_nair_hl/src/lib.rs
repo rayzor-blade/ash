@@ -14,7 +14,7 @@ pub mod run;
 use ash_core::bytecode::DecodedBytecode;
 use ash_core::hl_bindings as hl;
 use ash_core::types::{
-    AirBody, BodyShape, HLConstant, HLEnumConstruct, HLFunction, HLNative, HLObjField, HLObjProto, HLType, HLTypeEnum,
+    AirBody, HLConstant, HLEnumConstruct, HLFunction, HLNative, HLObjField, HLObjProto, HLType, HLTypeEnum,
     HLTypeFun, HLTypeObj, HLTypeVirtual, TypeRef,
 };
 use ash_nair::hl::{HlType, ObjType};
@@ -269,30 +269,13 @@ pub fn encode(bc: &DecodedBytecode) -> Result<Vec<u8>> {
     ash_core::bytecode_encode::encode(bc, 5).map_err(|e| e.to_string())
 }
 
-/// What deciding how to run a function asks of its body, read off the AIR.
-fn shape_of(f: &air::v2::ir::Function, floats: &[air::v2::ir::TypeRef]) -> BodyShape {
-    use air::v2::analysis::{CfgInfo, LoopForest};
-    use air::v2::ir::{BinOp, Instr};
-    let cfg = CfgInfo::build(f);
-    let back_edge = !LoopForest::analyze(f, &cfg).innermost_first().is_empty();
-    let instrs = || f.blocks.iter().flat_map(|b| b.instrs.iter());
-    BodyShape {
-        back_edge,
-        float_mul: instrs().any(|i| {
-            matches!(i, Instr::BinOp { op: BinOp::Mul, dst, .. } if floats.contains(&f.value_ty(*dst)))
-        }),
-        jit_unsupported: instrs().any(|i| matches!(i, Instr::Prefetch { .. } | Instr::Asm { .. })),
-        has_asm: instrs().any(|i| matches!(i, Instr::Asm { .. })),
-    }
-}
-
 /// A program for the runtime that has no opcodes: its tables, its functions listed with their
 /// types and no bodies, and the module that holds the bodies as AIR, with the facts the
 /// lowering attached. Install the module with `ash_core::air_pipeline::install_overlay` over the
 /// bytecode, which must then stay where it is.
 pub struct Program {
     pub bytecode: DecodedBytecode,
-    pub module: std::sync::Arc<ash_nair::info::NairModule>,
+    pub module: ash_core::air_pipeline::BodyModule,
 }
 
 /// The program `lowered` is, which starts in the function `entry`.
@@ -315,15 +298,8 @@ pub fn program_with(
         let mut function = l.function.clone();
         function.float_types = floats.clone();
         function.float_types_known = true;
-        let shape = shape_of(&function, &floats);
-        let size: usize = function.blocks.iter().map(|b| b.instrs.len() + 1).sum();
-        let has_trap = function.blocks.iter().any(|b| {
-            matches!(b.term, air::v2::ir::Terminator::Trap { .. })
-                || b.instrs
-                    .iter()
-                    .any(|i| matches!(i, air::v2::ir::Instr::EndTrap { .. }))
-        });
-        let mut f = HLFunction::defined_by_air(shape, AirBody { size, has_trap });
+        let (shape, air) = AirBody::of(&function);
+        let mut f = HLFunction::defined_by_air(shape, air);
         f.type_ = TypeRef(l.sig);
         f.findex = l.findex as i32;
         f.regs = function

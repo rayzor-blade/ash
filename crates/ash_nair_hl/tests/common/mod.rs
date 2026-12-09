@@ -43,6 +43,25 @@ pub fn haxe(compiler: &str, fixture: &str, args: &[&str]) {
     );
 }
 
+/// Compiles the class `main` of the Haxe sources in `dir`, with the plugin on the path.
+pub fn haxe_from(compiler: &str, dir: &Path, main: &str, args: &[&str]) {
+    let output = Command::new(compiler)
+        .arg("-cp")
+        .arg(tast_crate().join("ocaml/ash_tast/hx"))
+        .arg("-cp")
+        .arg(dir)
+        .args(["-D", "retain-untyped-meta", "-main", main])
+        .args(args)
+        .output()
+        .expect("run haxe");
+    assert!(
+        output.status.success(),
+        "haxe failed:\n{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
 /// The program's TAST file, exported after the filters.
 pub fn export(compiler: &str, fixture: &str, tag: &str) -> Vec<u8> {
     let path = std::env::temp_dir().join(format!(

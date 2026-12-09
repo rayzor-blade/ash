@@ -14,7 +14,7 @@ pub mod run;
 use ash_core::bytecode::DecodedBytecode;
 use ash_core::hl_bindings as hl;
 use ash_core::types::{
-    BodyShape, HLConstant, HLEnumConstruct, HLFunction, HLNative, HLObjField, HLObjProto, HLType, HLTypeEnum,
+    AirBody, BodyShape, HLConstant, HLEnumConstruct, HLFunction, HLNative, HLObjField, HLObjProto, HLType, HLTypeEnum,
     HLTypeFun, HLTypeObj, HLTypeVirtual, TypeRef,
 };
 use ash_nair::hl::{HlType, ObjType};
@@ -307,7 +307,13 @@ pub fn program(module: &Module, lowered: &[Lowered], entry: u32) -> Result<Progr
         function.float_types_known = true;
         let shape = shape_of(&function, &floats);
         let size: usize = function.blocks.iter().map(|b| b.instrs.len() + 1).sum();
-        let mut f = HLFunction::defined_by_air(shape, size);
+        let has_trap = function.blocks.iter().any(|b| {
+            matches!(b.term, air::v2::ir::Terminator::Trap { .. })
+                || b.instrs
+                    .iter()
+                    .any(|i| matches!(i, air::v2::ir::Instr::EndTrap { .. }))
+        });
+        let mut f = HLFunction::defined_by_air(shape, AirBody { size, has_trap });
         f.type_ = TypeRef(l.sig);
         f.findex = l.findex as i32;
         f.regs = function

@@ -6,6 +6,11 @@ authors = ["Damilare Akinlaja <dreakinlaja@gmail.com>"]
 license = "MIT"
 description = "Runs what nAIR lowers on the runtime and its tiers, with no .hl file, and can still write one to compare with genhl"
 
+# `llvm` (default): the LLVM tier, which `nair_run --llvm` runs on.
+[features]
+default = ["llvm"]
+llvm = ["ash_interp/llvm", "ash_core/llvm"]
+
 [dependencies]
 ash_nair = { path = "../ash_nair" }
 ash_tast = { path = "../ash_tast" }

@@ -4176,10 +4176,16 @@ impl<'ctx> JITModule<'ctx> {
         let mut n = 0;
         for (findex, fv) in cache {
             let has_trap = match self.findexes.get(findex) {
-                Some(FuncPtr::Fun(i)) => self.bytecode.functions[*i]
-                    .ops()
-                    .iter()
-                    .any(|op| matches!(op, Opcode::Trap { .. } | Opcode::EndTrap { .. })),
+                Some(FuncPtr::Fun(i)) => {
+                    let f = &self.bytecode.functions[*i];
+                    match f.air_body() {
+                        Some(air) => air.has_trap,
+                        None => f
+                            .ops()
+                            .iter()
+                            .any(|op| matches!(op, Opcode::Trap { .. } | Opcode::EndTrap { .. })),
+                    }
+                }
                 _ => false,
             };
             if has_trap {

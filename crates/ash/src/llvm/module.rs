@@ -719,6 +719,29 @@ impl<'ctx> JITModule<'ctx> {
             .iter()
             .find(|function| function.findex as usize == findex)
         {
+            // a function that is AIR names its constants in its instructions
+            if function.is_air_defined() {
+                if let Some(body) = crate::air_pipeline::overlay_body_of(&self.bytecode, findex) {
+                    use air::v2::Instr;
+                    for i in body.blocks.iter().flat_map(|b| b.instrs.iter()) {
+                        match i {
+                            Instr::Int { idx, .. } => {
+                                ints.insert(*idx);
+                            }
+                            Instr::Float { idx, .. } => {
+                                floats.insert(*idx);
+                            }
+                            Instr::String { idx, .. } => {
+                                strings.insert(*idx);
+                            }
+                            Instr::Bytes { idx, .. } => {
+                                bytes.insert(*idx);
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            }
             for op in function.ops() {
                 match op {
                     Opcode::Int { ptr, .. } => {

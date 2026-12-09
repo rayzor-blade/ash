@@ -90,6 +90,8 @@ pub enum Engines {
     Eager,
     /// Every function compiled before its first call.
     Compiled,
+    /// Every function compiled by LLVM alone before its first call.
+    Llvm,
 }
 
 /// Starts `program` on the runtime. `beside` is the directory its libraries are looked for in.
@@ -129,6 +131,10 @@ pub fn run(program: Program, beside: &Path, engines: Engines) -> anyhow::Result<
         match engines {
             Engines::Eager => config.jit_threshold = 1,
             Engines::Compiled => config.compiled_only = true,
+            Engines::Llvm => {
+                config.compiled_only = true;
+                config.tier_mode = ash_interp::interpreter::TierMode::Llvm;
+            }
             _ => {}
         }
         interpreter.enable_tiered(&name, &natives, &bytecode, config)?;

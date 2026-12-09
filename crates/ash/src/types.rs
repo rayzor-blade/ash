@@ -275,9 +275,19 @@ pub struct FunctionBody {
     /// Recorded by the decoder; see [`HLFunction::shape`].
     shape: Option<BodyShape>,
     /// Set for a function that an overlay module defines as AIR
-    /// (`air_pipeline::install_overlay`): it has no opcodes, and this is its size in
-    /// instructions, which stands where the number of ops does.
-    air_size: Option<usize>,
+    /// (`air_pipeline::install_overlay`): it has no opcodes, and this says of it what the opcodes
+    /// would.
+    air: Option<AirBody>,
+}
+
+/// What an overlay module says of a function it defines as AIR, where another function's opcodes
+/// would say it.
+#[derive(Debug, Clone, Copy)]
+pub struct AirBody {
+    /// How many instructions it has, which stands where the number of ops does.
+    pub size: usize,
+    /// It opens a trap region, which LLVM does not optimize across.
+    pub has_trap: bool,
 }
 
 impl Clone for FunctionBody {
@@ -291,7 +301,7 @@ impl Clone for FunctionBody {
             chunks: std::sync::OnceLock::new(),
             encoded: std::sync::Mutex::new(self.lock_encoded().clone()),
             shape: self.shape,
-            air_size: self.air_size,
+            air: self.air,
         }
     }
 }
@@ -513,11 +523,11 @@ pub struct HLFunction {
 impl HLFunction {
     /// A function whose body is AIR in an overlay module, with no opcodes. `shape` and `size`
     /// say of it what deciding how to run a function asks of the opcodes of any other.
-    pub fn defined_by_air(shape: BodyShape, size: usize) -> Self {
+    pub fn defined_by_air(shape: BodyShape, air: AirBody) -> Self {
         HLFunction {
             body: FunctionBody {
                 shape: Some(shape),
-                air_size: Some(size),
+                air: Some(air),
                 ..FunctionBody::default()
             },
             ..HLFunction::default()
@@ -526,7 +536,12 @@ impl HLFunction {
 
     /// Whether the body is AIR in an overlay module: there are no opcodes to run.
     pub fn is_air_defined(&self) -> bool {
-        self.body.air_size.is_some()
+        self.body.air.is_some()
+    }
+
+    /// What the overlay says of the body, for a function that is AIR.
+    pub fn air_body(&self) -> Option<AirBody> {
+        self.body.air
     }
 
     /// The shape the body was built with, when it was recorded.
@@ -575,7 +590,8 @@ impl HLFunction {
     /// How many ops the body has, without decoding it.
     pub fn op_count(&self) -> usize {
         self.body
-            .air_size
+            .air
+            .map(|a| a.size)
             .or_else(|| self.body.encoded_ops())
             .unwrap_or_else(|| self.ops().len())
     }

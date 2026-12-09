@@ -1,6 +1,6 @@
 //! Runs a program from its TAST file on the runtime, with no `.hl` file.
 //!
-//!     cargo run -p ash_nair_hl --bin nair_run -- [--tiered|--eager|--compiled] program.tast Main.main
+//!     cargo run -p ash_nair_hl --bin nair_run -- [--tiered|--eager|--compiled|--llvm] program.tast Main.main
 
 use ash_nair_hl::run::{Engines, compile, run};
 
@@ -11,13 +11,14 @@ fn main() {
         Some("--interp") => Engines::Interp,
         Some("--eager") => Engines::Eager,
         Some("--compiled") => Engines::Compiled,
+        Some("--llvm") => Engines::Llvm,
         _ => Engines::Interp,
     };
     if args.first().is_some_and(|a| a.starts_with("--")) {
         args.remove(0);
     }
     let [tast, entry] = args.as_slice() else {
-        eprintln!("usage: nair_run [--tiered|--eager|--compiled] program.tast Class.method");
+        eprintln!("usage: nair_run [--tiered|--eager|--compiled|--llvm] program.tast Class.method");
         std::process::exit(2);
     };
     let bytes = std::fs::read(tast).expect("read the TAST file");

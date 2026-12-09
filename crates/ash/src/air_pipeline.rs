@@ -84,6 +84,14 @@ pub fn install_overlay(bc: &DecodedBytecode, module: BodyModule) -> Overlay {
     Overlay { key }
 }
 
+/// The AIR of function `findex` as the overlay of `bc` defines it, if it does.
+pub fn overlay_body_of(bc: &DecodedBytecode, findex: usize) -> Option<Function> {
+    match overlay_of(bc)?.callee(findex)? {
+        CalleeBody::Air(body) => Some(*body),
+        _ => None,
+    }
+}
+
 fn overlay_of(bc: &DecodedBytecode) -> Option<BodyModule> {
     overlays()
         .lock()

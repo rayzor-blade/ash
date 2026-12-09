@@ -290,6 +290,35 @@ pub struct AirBody {
     pub has_trap: bool,
 }
 
+impl AirBody {
+    /// What deciding how to run `f` asks of it, read off its AIR: its shape and its size. The
+    /// float types of `f` must be set.
+    pub fn of(f: &air::v2::Function) -> (BodyShape, AirBody) {
+        use air::v2::analysis::{CfgInfo, LoopForest};
+        use air::v2::{BinOp, Instr, Terminator};
+        let cfg = CfgInfo::build(f);
+        let back_edge = !LoopForest::analyze(f, &cfg).innermost_first().is_empty();
+        let instrs = || f.blocks.iter().flat_map(|b| b.instrs.iter());
+        let shape = BodyShape {
+            back_edge,
+            float_mul: instrs().any(|i| {
+                matches!(i, Instr::BinOp { op: BinOp::Mul, dst, .. }
+                    if f.float_types.contains(&f.value_ty(*dst)))
+            }),
+            jit_unsupported: instrs().any(|i| matches!(i, Instr::Prefetch { .. } | Instr::Asm { .. })),
+            has_asm: instrs().any(|i| matches!(i, Instr::Asm { .. })),
+        };
+        let body = AirBody {
+            size: f.blocks.iter().map(|b| b.instrs.len() + 1).sum(),
+            has_trap: f.blocks.iter().any(|b| {
+                matches!(b.term, Terminator::Trap { .. })
+                    || b.instrs.iter().any(|i| matches!(i, Instr::EndTrap { .. }))
+            }),
+        };
+        (shape, body)
+    }
+}
+
 impl Clone for FunctionBody {
     /// A clone decodes into its own slots, so a copy of an encoded body
     /// never decodes the original's.
@@ -532,6 +561,16 @@ impl HLFunction {
             },
             ..HLFunction::default()
         }
+    }
+
+    /// Makes the body AIR in an overlay module: the opcodes go, and the shape and size stand for
+    /// them.
+    pub fn set_air_body(&mut self, shape: BodyShape, air: AirBody) {
+        self.body = FunctionBody {
+            shape: Some(shape),
+            air: Some(air),
+            ..FunctionBody::default()
+        };
     }
 
     /// Whether the body is AIR in an overlay module: there are no opcodes to run.

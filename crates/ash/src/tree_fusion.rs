@@ -101,12 +101,61 @@ fn prepare(input: &DecodedBytecode) -> Result<(Cow<'_, DecodedBytecode>, Vec<Str
     prepare_bounded(input, MAX_SURVEYS, MAX_CALLER_AIR)
 }
 
-fn prepare_bounded(
+/// What looking over a module's functions for fusible calls found.
+struct Surveyed {
+    declarations: BTreeMap<(usize, usize), Declaration>,
+    /// The callers with sites to rewrite: their place in the function table, and their AIR.
+    callers: Vec<(usize, std::sync::Arc<air::v2::Function>)>,
+    report: Vec<String>,
+    skipped: usize,
+    surveyed: usize,
+    caller_air: usize,
+    module_truncated: bool,
+}
+
+/// The types of what a function's direct calls return: the cheap necessary condition for a
+/// site, which avoids lowering ordinary numeric or dispatch workloads at startup. A function
+/// that is AIR is read from its AIR, which the overlay already holds.
+fn call_result_types(module: &AshModule, f: &crate::types::HLFunction) -> Vec<usize> {
+    if f.is_air_defined() {
+        let Some(body) = module.lowered_body(f.findex as usize) else {
+            return Vec::new();
+        };
+        return body
+            .blocks
+            .iter()
+            .flat_map(|b| b.instrs.iter())
+            .filter_map(|i| match i {
+                air::v2::ir::Instr::Call { dst, .. } => Some(body.value_ty(*dst).0 as usize),
+                _ => None,
+            })
+            .collect();
+    }
+    f.ops()
+        .iter()
+        .filter_map(|op| {
+            let dst = match op {
+                Opcode::Call0 { dst, .. }
+                | Opcode::Call1 { dst, .. }
+                | Opcode::Call2 { dst, .. }
+                | Opcode::Call3 { dst, .. }
+                | Opcode::Call4 { dst, .. }
+                | Opcode::CallN { dst, .. } => dst,
+                _ => return None,
+            };
+            f.regs.get(dst.0 as usize).map(|t| t.0)
+        })
+        .collect()
+}
+
+/// Looks for the calls of `input` that fuse: the functions of a program that build a recursive
+/// object and the ones that consume it, with the callers to rewrite.
+fn survey_module(
     input: &DecodedBytecode,
+    module: &AshModule,
     max_surveys: usize,
     max_caller_air: usize,
-) -> Result<(Cow<'_, DecodedBytecode>, Vec<String>)> {
-    let module = AshModule::for_tree_fusion(input);
+) -> Surveyed {
     let limits = Limits::default();
     let mut declarations = BTreeMap::new();
     let mut callers = Vec::new();
@@ -122,23 +171,9 @@ fn prepare_bounded(
             skipped += 1;
             continue;
         }
-        // Cheap necessary condition: a direct call returning a recursive
-        // object. Avoid lowering ordinary numeric/dispatch workloads at startup.
-        let possible = f.ops().iter().any(|op| {
-            let dst = match op {
-                Opcode::Call0 { dst, .. }
-                | Opcode::Call1 { dst, .. }
-                | Opcode::Call2 { dst, .. }
-                | Opcode::Call3 { dst, .. }
-                | Opcode::Call4 { dst, .. }
-                | Opcode::CallN { dst, .. } => dst,
-                _ => return false,
-            };
-            let Some(ty) = f.regs.get(dst.0 as usize) else {
-                return false;
-            };
-            *tree_types.entry(ty.0).or_insert_with(|| {
-                let ty = air::v2::ir::TypeRef(ty.0 as u32);
+        let possible = call_result_types(module, f).into_iter().any(|ty| {
+            *tree_types.entry(ty).or_insert_with(|| {
+                let ty = air::v2::ir::TypeRef(ty as u32);
                 module
                     .plain_fields(ty)
                     .is_some_and(|fields| fields.contains(&ty))
@@ -156,7 +191,7 @@ fn prepare_bounded(
             skipped += 1;
             continue;
         };
-        let survey = tree_fusion::survey(&module, &body, limits);
+        let survey = tree_fusion::survey(module, &body, limits);
         let mut fresh = BTreeMap::new();
         if survey.truncated {
             report.push(format!(
@@ -195,7 +230,10 @@ fn prepare_bounded(
         if !fresh.is_empty() {
             // A caller joins only if its AIR and helpers fit. The callers
             // already taken are fused; later ones keep their original calls.
-            let new_helpers = fresh.keys().filter(|k| !declarations.contains_key(*k)).count();
+            let new_helpers = fresh
+                .keys()
+                .filter(|k| !declarations.contains_key(*k))
+                .count();
             if caller_air + body.allocated_bytes() > max_caller_air
                 || declarations.len() + new_helpers > generated::Limits::default().helpers
             {
@@ -212,6 +250,32 @@ fn prepare_bounded(
         }
     }
     report.push(format!("surveyed_bodies={surveyed} retained_caller_air_bytes={caller_air} module_truncated={module_truncated}"));
+    Surveyed {
+        declarations,
+        callers,
+        report,
+        skipped,
+        surveyed,
+        caller_air,
+        module_truncated,
+    }
+}
+
+fn prepare_bounded(
+    input: &DecodedBytecode,
+    max_surveys: usize,
+    max_caller_air: usize,
+) -> Result<(Cow<'_, DecodedBytecode>, Vec<String>)> {
+    let module = AshModule::for_tree_fusion(input);
+    let limits = Limits::default();
+    let Surveyed {
+        declarations,
+        callers,
+        mut report,
+        skipped,
+        module_truncated,
+        ..
+    } = survey_module(input, &module, max_surveys, max_caller_air);
     if declarations.is_empty() {
         report.push(format!("transformed_sites=0 helpers=0 skipped_bodies={skipped} module_truncated={module_truncated}"));
         return Ok((Cow::Borrowed(input), report));
@@ -300,6 +364,177 @@ fn prepare_bounded(
         module_truncated
     ));
     Ok((Cow::Owned(output), report))
+}
+
+/// A program fused as AIR: its bodies after the helpers are added and the callers rewritten.
+pub struct AirFusion {
+    /// Holds the helpers and the rewritten callers over the bodies the program had. Install it
+    /// in the place of the module the program was fused with.
+    pub overlay: Option<crate::air_pipeline::BodyModule>,
+    /// How many call sites were rewritten.
+    pub sites: usize,
+    pub report: Vec<String>,
+}
+
+/// Fuses the sites of `input` it can prove, as AIR, after checking [`applicable`]. The program
+/// keeps no opcodes for what it changes: each helper is a function that is AIR, and a rewritten
+/// caller becomes one, and their bodies are in the overlay that comes back. `base` is the module
+/// that defines the functions of `input` that are AIR, if any; it is put in place for the
+/// survey, and `input` must not move while this runs.
+///
+/// Nothing is changed unless all of it can be: a site that cannot be completed is an error, and
+/// `input` is left as it was.
+pub fn fuse_air(
+    input: &mut DecodedBytecode,
+    base: Option<crate::air_pipeline::BodyModule>,
+) -> Result<AirFusion> {
+    applicable(input)?;
+    fuse_air_bounded(input, base, MAX_SURVEYS, MAX_CALLER_AIR)
+}
+
+fn fuse_air_bounded(
+    input: &mut DecodedBytecode,
+    base: Option<crate::air_pipeline::BodyModule>,
+    max_surveys: usize,
+    max_caller_air: usize,
+) -> Result<AirFusion> {
+    use air::v2::ir::Instr;
+    // what the bodies it replaces say is noted before they go
+    let _ = input.body_facts();
+    let limits = Limits::default();
+    let guard = base
+        .clone()
+        .map(|b| crate::air_pipeline::install_overlay(input, b));
+    let planned = (|| -> Result<_> {
+        let module = AshModule::for_tree_fusion(input);
+        let Surveyed {
+            declarations,
+            callers,
+            mut report,
+            skipped,
+            module_truncated,
+            ..
+        } = survey_module(input, &module, max_surveys, max_caller_air);
+        if declarations.is_empty() {
+            report.push(format!("transformed_sites=0 helpers=0 skipped_bodies={skipped} module_truncated={module_truncated}"));
+            return Ok((Vec::new(), Vec::new(), report, skipped, module_truncated));
+        }
+        let helpers = generated::prepare_air(
+            input,
+            declarations.into_values(),
+            generated::Limits::default(),
+            |d, ids| {
+                tree_fusion::build_helper(
+                    &module,
+                    d.key.sources[0],
+                    d.key.sources[1],
+                    ids[&d.key],
+                    limits,
+                )
+                .map_err(anyhow::Error::msg)
+            },
+        )?;
+        let by_site: BTreeMap<_, _> = helpers
+            .iter()
+            .map(|h| {
+                (
+                    (
+                        h.registered.declaration.key.sources[0],
+                        h.registered.declaration.key.sources[1],
+                    ),
+                    h.registered.findex,
+                )
+            })
+            .collect();
+        let mut rewritten = Vec::new();
+        for (fi, body) in callers {
+            let (new, n) = tree_fusion::rewrite_caller(&module, &body, &by_site, limits)
+                .map_err(anyhow::Error::msg)?;
+            if n > 0 {
+                rewritten.push((fi, new.with_findex(input.functions[fi].findex as usize), n));
+            }
+        }
+        Ok((helpers, rewritten, report, skipped, module_truncated))
+    })();
+    drop(guard);
+    let (helpers, rewritten, mut report, skipped, module_truncated) =
+        planned.context("tree fusion could not complete")?;
+    let sites: usize = rewritten.iter().map(|(_, _, n)| n).sum();
+    if helpers.is_empty() {
+        return Ok(AirFusion {
+            overlay: base,
+            sites: 0,
+            report,
+        });
+    }
+
+    let mut bodies = std::collections::HashMap::new();
+    for h in &helpers {
+        let ty = generated::function_type(
+            &mut input.types,
+            &h.registered.declaration.args,
+            h.registered.declaration.ret,
+        );
+        let (shape, air) = crate::types::AirBody::of(&h.body);
+        let mut f = crate::types::HLFunction::defined_by_air(shape, air);
+        f.findex = h.registered.findex as i32;
+        f.type_ = TypeRef(ty);
+        f.regs = h
+            .body
+            .reg_types
+            .iter()
+            .map(|t| TypeRef(t.0 as usize))
+            .collect();
+        f.field_name = Some(format!(
+            "$generated.{}.{}",
+            h.registered.declaration.key.pass, h.registered.findex
+        ));
+        input.push_function(f);
+        input.generated_helpers.push(h.registered.clone());
+        report.push(format!(
+            "helper={} producer={} consumer={} ops={} regs={} node_allocations={}",
+            h.registered.findex,
+            h.registered.declaration.key.sources[0],
+            h.registered.declaration.key.sources[1],
+            air.size,
+            h.body.reg_types.len(),
+            h.body
+                .blocks
+                .iter()
+                .flat_map(|b| b.instrs.iter())
+                .filter(|i| matches!(i, Instr::New { .. }))
+                .count()
+        ));
+        bodies.insert(h.registered.findex, h.body.clone());
+    }
+    for (fi, body, _) in &rewritten {
+        let (shape, air) = crate::types::AirBody::of(body);
+        let f = &mut input.functions[*fi];
+        f.set_air_body(shape, air);
+        f.regs = body
+            .reg_types
+            .iter()
+            .map(|t| TypeRef(t.0 as usize))
+            .collect();
+        bodies.insert(f.findex as usize, body.clone());
+    }
+    input.tree_fusion_runtime = sites > 0;
+    let all: Vec<(usize, &air::v2::Function)> = bodies
+        .iter()
+        .map(|(findex, body)| (*findex, body))
+        .collect();
+    input.note_air_bodies(&all);
+    report.push(format!(
+        "transformed_sites={sites} helpers={} skipped_bodies={skipped} module_truncated={module_truncated}",
+        helpers.len()
+    ));
+    Ok(AirFusion {
+        overlay: Some(std::sync::Arc::new(
+            crate::air_pipeline::PatchedBodies::new(bodies, base),
+        )),
+        sites,
+        report,
+    })
 }
 
 #[cfg(test)]

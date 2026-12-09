@@ -84,6 +84,29 @@ pub fn install_overlay(bc: &DecodedBytecode, module: BodyModule) -> Overlay {
     Overlay { key }
 }
 
+/// Bodies that replace or add to those of another module, which answers for every other
+/// function. Fusing allocations makes one of these: the helpers it adds and the callers it
+/// rewrites, over the bodies the program had.
+pub struct PatchedBodies {
+    bodies: HashMap<usize, Function>,
+    base: Option<BodyModule>,
+}
+
+impl PatchedBodies {
+    pub fn new(bodies: HashMap<usize, Function>, base: Option<BodyModule>) -> Self {
+        PatchedBodies { bodies, base }
+    }
+}
+
+impl ModuleInfo for PatchedBodies {
+    fn callee(&self, findex: usize) -> Option<CalleeBody> {
+        match self.bodies.get(&findex) {
+            Some(body) => Some(CalleeBody::Air(Box::new(body.clone()))),
+            None => self.base.as_ref()?.callee(findex),
+        }
+    }
+}
+
 /// The AIR of function `findex` as the overlay of `bc` defines it, if it does.
 pub fn overlay_body_of(bc: &DecodedBytecode, findex: usize) -> Option<Function> {
     match overlay_of(bc)?.callee(findex)? {

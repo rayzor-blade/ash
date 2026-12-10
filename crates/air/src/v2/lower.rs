@@ -20,8 +20,9 @@ use super::ir::*;
 use super::module::{ModuleInfo, NativeTable, NoModuleInfo};
 use crate::dominance::DominatorTree;
 use crate::opcodes::{Opcode, Reg};
+use crate::v2::{FxHashMap, FxHashSet};
 use anyhow::{Result, anyhow, bail};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::BTreeMap;
 
 /// Per-block phi state during the renaming walk: (base reg, dst value,
 /// incoming `(pred, value)` edges).
@@ -208,7 +209,7 @@ pub fn lower_with_positions(
         }
     }
     let mut cells: Vec<CellData> = Vec::new();
-    let mut cell_of: HashMap<u32, CellId> = HashMap::new();
+    let mut cell_of: FxHashMap<u32, CellId> = FxHashMap::default();
     for (&r, &reason) in &pin_reason {
         if (r as usize) >= reg_types.len() {
             bail!("pinned register r{} out of range of register type table", r);
@@ -223,7 +224,7 @@ pub fn lower_with_positions(
     }
 
     // ---- 3. SetEnumField construct resolution ----------------------------
-    let mut construct_of: HashMap<usize, usize> = HashMap::new();
+    let mut construct_of: FxHashMap<usize, usize> = FxHashMap::default();
     for (i, op) in ops.iter().enumerate() {
         if !reachable[i] {
             continue;
@@ -253,7 +254,7 @@ pub fn lower_with_positions(
     // `OEndTrap`'s operand is a bool, not a register (see `Instr::EndTrap`),
     // so the exception cell has to come from the trap stack: the innermost
     // still-open region at that op, which `stack_at` already tracks.
-    let mut endtrap_cell: HashMap<usize, CellId> = HashMap::new();
+    let mut endtrap_cell: FxHashMap<usize, CellId> = FxHashMap::default();
     for (i, op) in ops.iter().enumerate() {
         if !reachable[i] || !matches!(op, Opcode::EndTrap { .. }) {
             continue;
@@ -418,7 +419,7 @@ pub fn lower_with_positions(
     let num_regs = reg_types.len();
     let is_pinned = |r: u32| cell_of.contains_key(&r);
 
-    let mut def_blocks: Vec<HashSet<usize>> = vec![HashSet::new(); num_regs];
+    let mut def_blocks: Vec<FxHashSet<usize>> = vec![FxHashSet::default(); num_regs];
     for (r, defs) in def_blocks.iter_mut().enumerate() {
         if !is_pinned(r as u32) {
             defs.insert(0); // Param definitions at the synthetic entry
@@ -441,8 +442,8 @@ pub fn lower_with_positions(
         }
         let mut wl: Vec<usize> = defs.iter().copied().collect();
         wl.sort_unstable();
-        let mut has_phi: HashSet<usize> = HashSet::new();
-        let mut ever: HashSet<usize> = defs.clone();
+        let mut has_phi: FxHashSet<usize> = FxHashSet::default();
+        let mut ever: FxHashSet<usize> = defs.clone();
         while let Some(x) = wl.pop() {
             for &y in &dom.dom_frontier[x] {
                 if has_phi.insert(y) {
@@ -596,9 +597,8 @@ pub fn lower_with_positions(
 /// the inliner exposes, because inlined bodies were themselves lowered
 /// through here.
 fn recognize_intrinsics(f: &mut Function, info: &dyn ModuleInfo) {
-    use std::collections::HashMap as Map;
-    let mut cache: Map<usize, Option<IntrinsicKind>> = Map::new();
-    let mut vec_cache: Map<usize, Option<VecIntrinsic>> = Map::new();
+    let mut cache: FxHashMap<usize, Option<IntrinsicKind>> = FxHashMap::default();
+    let mut vec_cache: FxHashMap<usize, Option<VecIntrinsic>> = FxHashMap::default();
     for b in &mut f.blocks {
         for ins in &mut b.instrs {
             let Instr::Call { dst, fun, args } = ins else {
@@ -812,9 +812,9 @@ fn convert_ops(
     start: usize,
     end: usize,
     reg_types: &[TypeRef],
-    cell_of: &HashMap<u32, CellId>,
-    construct_of: &HashMap<usize, usize>,
-    endtrap_cell: &HashMap<usize, CellId>,
+    cell_of: &FxHashMap<u32, CellId>,
+    construct_of: &FxHashMap<usize, usize>,
+    endtrap_cell: &FxHashMap<usize, CellId>,
     blk_of: &dyn Fn(usize) -> Result<BlockId>,
     debug: Option<&[i32]>,
     func: &mut Function,

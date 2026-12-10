@@ -37,8 +37,8 @@
 
 use super::{Pass, PassOptions, PassStats, compact_values, replace_all_uses};
 use crate::v2::ir::*;
+use crate::v2::{FxHashMap, FxHashSet};
 use anyhow::Result;
-use std::collections::{HashMap, HashSet};
 
 pub struct CellForwarding;
 
@@ -65,7 +65,7 @@ impl Pass for CellForwarding {
 
         // Cells whose address is taken anywhere: forwarded under the
         // stricter rule below rather than skipped.
-        let escaped: HashSet<u32> = f
+        let escaped: FxHashSet<u32> = f
             .blocks
             .iter()
             .flat_map(|b| b.instrs.iter())
@@ -81,7 +81,7 @@ impl Pass for CellForwarding {
         let mut dead: Vec<(usize, usize)> = Vec::new();
 
         for (bi, blk) in f.blocks.iter().enumerate() {
-            let mut live: HashMap<u32, ValueId> = HashMap::new();
+            let mut live: FxHashMap<u32, ValueId> = FxHashMap::default();
             for (k, ins) in blk.instrs.iter().enumerate() {
                 // An escaped cell can be written through its address by
                 // anything that calls or writes, so only pure work and plain
@@ -135,7 +135,7 @@ impl Pass for CellForwarding {
         // resolved through the chain to a value whose definition survives
         // before anything is rewritten. Chains are acyclic: a load can only
         // be forwarded to a value defined before it in program order.
-        let chain: HashMap<ValueId, ValueId> = forwards.iter().copied().collect();
+        let chain: FxHashMap<ValueId, ValueId> = forwards.iter().copied().collect();
 
         // A forwarded value's live range now reaches every use of the load,
         // so it needs a register of its own for de-SSA to stay correct —
@@ -145,8 +145,8 @@ impl Pass for CellForwarding {
         // Loads whose forward was applied (their `CellGet` dies), and loads
         // whose forward was refused by `privatize` (their `CellGet` stays and
         // remains a valid chain target).
-        let mut applied_to: HashMap<ValueId, ValueId> = HashMap::new();
-        let mut refused: HashSet<ValueId> = HashSet::new();
+        let mut applied_to: FxHashMap<ValueId, ValueId> = FxHashMap::default();
+        let mut refused: FxHashSet<ValueId> = FxHashSet::default();
         let mut applied: Vec<(usize, usize)> = Vec::new();
         for (from, to) in forwards.iter().copied() {
             // Resolve `to` through the chain until a value whose definition

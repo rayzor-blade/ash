@@ -7,10 +7,9 @@
 //! they are empty for a function lowered from bytecode: an absent fact means "unknown", which
 //! every query reads as the old, conservative answer.
 
-use std::collections::{HashMap, HashSet};
-
 use super::analysis::{AliasClass, write_class};
 use super::ir::{Function, Instr, TypeRef};
+use crate::v2::{FxHashMap, FxHashSet};
 
 /// Most distinct classes a footprint names before it means "anything".
 const MAX_CLASSES: usize = 32;
@@ -116,15 +115,15 @@ pub struct CallSummary {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Facts {
     /// What a direct call to each function may do, by callee findex.
-    pub calls: HashMap<usize, CallSummary>,
+    pub calls: FxHashMap<usize, CallSummary>,
     /// What a call through an object's method table may do, by the type of the receiver value
     /// and the table slot: the join of what each function the slot may run does.
-    pub methods: HashMap<(TypeRef, usize), CallSummary>,
+    pub methods: FxHashMap<(TypeRef, usize), CallSummary>,
     /// Fields, by declaring class type and field index, that nothing in this function writes and
     /// that nothing running during it can: they are written only while their object is being
     /// constructed, and not by the function itself. A load of one is the same wherever the object
     /// is visible, so no store and no call moves or invalidates it.
-    pub immutable: HashSet<(TypeRef, usize)>,
+    pub immutable: FxHashSet<(TypeRef, usize)>,
 }
 
 impl Facts {
@@ -184,8 +183,8 @@ impl Facts {
 /// calls by receiver type and slot.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Summaries {
-    pub calls: HashMap<usize, CallSummary>,
-    pub methods: HashMap<(TypeRef, usize), CallSummary>,
+    pub calls: FxHashMap<usize, CallSummary>,
+    pub methods: FxHashMap<(TypeRef, usize), CallSummary>,
 }
 
 /// What each of `fns` may write, following direct calls between them to a fixed point.
@@ -195,18 +194,19 @@ pub struct Summaries {
 /// runs. A callee's own cells are its frame's, so they never appear in what it writes.
 pub fn summarize<'a>(
     fns: impl IntoIterator<Item = (usize, &'a Function)>,
-) -> HashMap<usize, CallSummary> {
-    summarize_with(fns, &HashMap::new()).calls
+) -> FxHashMap<usize, CallSummary> {
+    summarize_with(fns, &FxHashMap::default()).calls
 }
 
 /// As [`summarize`], and a method-table call whose receiver type and slot are in `targets` runs
 /// one of the functions listed there, so it writes what they write.
 pub fn summarize_with<'a>(
     fns: impl IntoIterator<Item = (usize, &'a Function)>,
-    targets: &HashMap<(TypeRef, usize), Vec<usize>>,
+    targets: &FxHashMap<(TypeRef, usize), Vec<usize>>,
 ) -> Summaries {
     let fns: Vec<(usize, &Function)> = fns.into_iter().collect();
-    let index: HashMap<usize, usize> = fns.iter().enumerate().map(|(i, (f, _))| (*f, i)).collect();
+    let index: FxHashMap<usize, usize> =
+        fns.iter().enumerate().map(|(i, (f, _))| (*f, i)).collect();
 
     let mut own: Vec<Footprint> = Vec::with_capacity(fns.len());
     let mut callees: Vec<Vec<usize>> = Vec::with_capacity(fns.len());
@@ -265,7 +265,7 @@ pub fn summarize_with<'a>(
     }
 
     let mut writes = own.clone();
-    let mut queued: HashSet<usize> = (0..fns.len()).collect();
+    let mut queued: FxHashSet<usize> = (0..fns.len()).collect();
     let mut work: Vec<usize> = (0..fns.len()).rev().collect();
     while let Some(f) = work.pop() {
         queued.remove(&f);
@@ -283,7 +283,7 @@ pub fn summarize_with<'a>(
         }
     }
 
-    let calls: HashMap<usize, CallSummary> = fns
+    let calls: FxHashMap<usize, CallSummary> = fns
         .iter()
         .zip(&writes)
         .map(|((findex, _), w)| (*findex, CallSummary { writes: w.clone() }))
@@ -310,7 +310,7 @@ pub fn summarize_with<'a>(
 
 /// Gives `f` the summary of every function it calls directly that `summaries` has.
 /// Returns how many it took.
-pub fn attach(f: &mut Function, summaries: &HashMap<usize, CallSummary>) -> usize {
+pub fn attach(f: &mut Function, summaries: &FxHashMap<usize, CallSummary>) -> usize {
     let mut taken = 0;
     for b in &f.blocks {
         for ins in &b.instrs {

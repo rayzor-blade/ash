@@ -1,9 +1,9 @@
 //! The fused-multiply-add peephole.
 
 use super::{Pass, PassOptions, PassStats, compact_values};
+use crate::v2::FxHashMap;
 use crate::v2::ir::*;
 use anyhow::Result;
-use std::collections::HashMap;
 
 /// Rewrites a float multiply feeding a single add or subtract into
 /// [`Instr::Fma`], which rounds the product-plus-addend once instead of
@@ -112,8 +112,8 @@ impl Pass for FmaPeephole {
                     p.neg = Some(f.new_value(ty, reg));
                 }
             }
-            let by_mul: HashMap<usize, Plan> = plans.iter().map(|p| (p.mul, *p)).collect();
-            let by_user: HashMap<usize, Plan> = plans.iter().map(|p| (p.user, *p)).collect();
+            let by_mul: FxHashMap<usize, Plan> = plans.iter().map(|p| (p.mul, *p)).collect();
+            let by_user: FxHashMap<usize, Plan> = plans.iter().map(|p| (p.user, *p)).collect();
 
             let old = std::mem::take(&mut f.blocks[b].instrs);
             let mut out: Vec<Instr> = Vec::with_capacity(old.len());
@@ -187,7 +187,9 @@ fn reg_untouched_between(f: &Function, b: usize, from: usize, to: usize, reg: u3
             {
                 return false;
             }
-            Instr::Asm { cell: Some(cell), .. } if f.cells[cell.idx()].reg == reg => return false,
+            Instr::Asm {
+                cell: Some(cell), ..
+            } if f.cells[cell.idx()].reg == reg => return false,
             _ => {}
         }
     }
@@ -197,7 +199,7 @@ fn reg_untouched_between(f: &Function, b: usize, from: usize, to: usize, reg: u3
 fn plan_block(f: &Function, counts: &[usize], b: usize) -> Vec<Plan> {
     let instrs = &f.blocks[b].instrs;
     // Single-use float products defined in this block.
-    let mut product: HashMap<ValueId, (usize, ValueId, ValueId)> = HashMap::new();
+    let mut product: FxHashMap<ValueId, (usize, ValueId, ValueId)> = FxHashMap::default();
     for (k, ins) in instrs.iter().enumerate() {
         if let Instr::BinOp {
             op: BinOp::Mul,

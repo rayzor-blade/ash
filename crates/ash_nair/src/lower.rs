@@ -13,9 +13,8 @@
 //! are known, a read in an unsealed block makes an incomplete phi, and a phi that turns out to
 //! merge one value is removed. Control flow is built from structure, so there is no goto.
 
-use std::collections::{HashMap, HashSet};
-
 use air::v2::ir::*;
+use air::v2::{FxHashMap, FxHashSet};
 use ash_tast::Tast;
 use ash_tast::format::*;
 
@@ -42,9 +41,8 @@ pub use self::module::{Constant, Lowered, Module, Native};
 
 pub type Result<T> = std::result::Result<T, String>;
 
-
 /// The locals the body of `node` takes the address of with `$ref`.
-fn address_taken(tast: Tast, node: u32, out: &mut HashSet<Var>) {
+fn address_taken(tast: Tast, node: u32, out: &mut FxHashSet<Var>) {
     let n = *tast.node(node);
     let kids: Vec<u32> = tast.kid_ids(&n).collect();
     if n.kind == node_kind::CALL && kids.len() == 2 {
@@ -77,11 +75,11 @@ struct FnLower<'m, 'a> {
     cur: Option<BlockId>,
     preds: Vec<Vec<BlockId>>,
     sealed: Vec<bool>,
-    defs: Vec<HashMap<Var, ValueId>>,
+    defs: Vec<FxHashMap<Var, ValueId>>,
     incomplete: Vec<Vec<(Var, ValueId)>>,
-    phi_block: HashMap<ValueId, BlockId>,
-    var_ty: HashMap<Var, TypeIx>,
-    replace: HashMap<ValueId, ValueId>,
+    phi_block: FxHashMap<ValueId, BlockId>,
+    var_ty: FxHashMap<Var, TypeIx>,
+    replace: FxHashMap<ValueId, ValueId>,
     /// `(where continue goes, where break goes)` for each open loop.
     loops: Vec<(BlockId, BlockId)>,
     temps: u32,
@@ -92,8 +90,8 @@ struct FnLower<'m, 'a> {
     this_class: Option<u32>,
     /// The variables whose address the body takes with `$ref`: they live in memory cells, read and
     /// written there, instead of being SSA values.
-    address_taken: HashSet<Var>,
-    cell_of: HashMap<Var, CellId>,
+    address_taken: FxHashSet<Var>,
+    cell_of: FxHashMap<Var, CellId>,
     /// What a function expression's first argument holds, for the body of that expression.
     captures: Option<closures::Captures>,
     /// The environment that argument is, when it is one.
@@ -103,7 +101,7 @@ struct FnLower<'m, 'a> {
     /// How many regions were open when each open loop began.
     loop_traps: Vec<usize>,
     /// The locals a `catch` binds, which `throw` raises again.
-    caught: HashSet<Var>,
+    caught: FxHashSet<Var>,
     /// The parameters with a default, which the body starts by settling.
     defaults: Vec<DefaultArg>,
 }
@@ -168,22 +166,22 @@ impl<'m, 'a> FnLower<'m, 'a> {
             sealed: Vec::new(),
             defs: Vec::new(),
             incomplete: Vec::new(),
-            phi_block: HashMap::new(),
-            var_ty: HashMap::new(),
-            replace: HashMap::new(),
+            phi_block: FxHashMap::default(),
+            var_ty: FxHashMap::default(),
+            replace: FxHashMap::default(),
             loops: Vec::new(),
             temps: 0,
             ret_ty,
             func,
             this_ty,
             this_class,
-            address_taken: HashSet::new(),
-            cell_of: HashMap::new(),
+            address_taken: FxHashSet::default(),
+            cell_of: FxHashMap::default(),
             captures: None,
             env: None,
             traps: Vec::new(),
             loop_traps: Vec::new(),
-            caught: HashSet::new(),
+            caught: FxHashSet::default(),
             defaults: Vec::new(),
         };
         if rec.root.get() != NONE {
@@ -281,22 +279,22 @@ impl<'m, 'a> FnLower<'m, 'a> {
             sealed: Vec::new(),
             defs: Vec::new(),
             incomplete: Vec::new(),
-            phi_block: HashMap::new(),
-            var_ty: HashMap::new(),
-            replace: HashMap::new(),
+            phi_block: FxHashMap::default(),
+            var_ty: FxHashMap::default(),
+            replace: FxHashMap::default(),
             loops: Vec::new(),
             temps: 0,
             ret_ty,
             func: NONE,
             this_ty: None,
             this_class: None,
-            address_taken: HashSet::new(),
-            cell_of: HashMap::new(),
+            address_taken: FxHashSet::default(),
+            cell_of: FxHashMap::default(),
             captures: None,
             env: None,
             traps: Vec::new(),
             loop_traps: Vec::new(),
-            caught: HashSet::new(),
+            caught: FxHashSet::default(),
             defaults: Vec::new(),
         };
         let entry = s.new_block();
@@ -342,7 +340,7 @@ impl<'m, 'a> FnLower<'m, 'a> {
         self.term.push(None);
         self.preds.push(Vec::new());
         self.sealed.push(false);
-        self.defs.push(HashMap::new());
+        self.defs.push(FxHashMap::default());
         self.incomplete.push(Vec::new());
         id
     }
@@ -372,7 +370,7 @@ impl<'m, 'a> FnLower<'m, 'a> {
 
     fn terminate(&mut self, t: Terminator) {
         let b = self.cur.take().expect("terminating a finished block");
-        let mut seen = HashSet::new();
+        let mut seen = FxHashSet::default();
         for s in t.successors() {
             if seen.insert(s) {
                 self.preds[s.idx()].push(b);
@@ -1102,7 +1100,9 @@ impl<'m, 'a> FnLower<'m, 'a> {
                     return self.step_field(&t, op == "OpIncrement", postfix);
                 }
                 if t.kind != node_kind::LOCAL {
-                    return Err("++ and -- on anything but a local or a field are not lowered yet".into());
+                    return Err(
+                        "++ and -- on anything but a local or a field are not lowered yet".into(),
+                    );
                 }
                 let local = t.a.get();
                 self.ensure_var(local)?;

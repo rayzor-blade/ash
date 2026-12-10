@@ -3,9 +3,9 @@
 
 mod common;
 
-use std::collections::HashMap;
 
 use air::v2::ir::{Function, Instr};
+use air::v2::FxHashMap;
 use air::v2::passes::OptLevel;
 use air::v2::verify::verify;
 use ash_nair::eval::{Heap, Program, Val, run_in};
@@ -119,7 +119,7 @@ fn closures_capture_what_they_use_and_are_called_as_values() {
         1
     );
 
-    let run = |what: &str, functions: HashMap<usize, &Function>| {
+    let run = |what: &str, functions: FxHashMap<usize, &Function>| {
         let program = Program::new(functions, &module.ints, &module.floats, &module.types.table)
             .with_strings(&module.strings)
             .with_constants(&module.constants)

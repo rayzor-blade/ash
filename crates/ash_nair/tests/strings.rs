@@ -5,9 +5,9 @@
 
 mod common;
 
-use std::collections::HashMap;
 
 use air::v2::ir::{Function, Instr};
+use air::v2::FxHashMap;
 use air::v2::passes::OptLevel;
 use air::v2::verify::verify;
 use ash_nair::eval::{Heap, Program, Val, run_in};
@@ -96,7 +96,7 @@ fn string_constants_lower_to_a_utf16_buffer_in_a_string_object() {
             eprintln!("== {} (pool {:?})\n{}", l.name, module.ints, l.function.dump());
         }
     }
-    let check = |what: &str, functions: HashMap<usize, &Function>| {
+    let check = |what: &str, functions: FxHashMap<usize, &Function>| {
         let program =
             Program::new(functions, &module.ints, &module.floats, &module.types.table)
                 .with_strings(&module.strings)

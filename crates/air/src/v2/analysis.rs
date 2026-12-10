@@ -5,6 +5,7 @@ use super::facts::CallSummary;
 use super::ir::*;
 use super::lower::build_domtree_from_succs;
 use crate::dominance::DominatorTree;
+use crate::v2::FxHashSet;
 
 // ---------------------------------------------------------------------------
 // CFG snapshot
@@ -478,9 +479,8 @@ pub fn is_non_null_result(ins: &Instr) -> bool {
 /// `MayThrow` or `ClobberAll` effect, except `NullCheck`, which only leaves
 /// the block; and a field store into an object not known to be fresh, since
 /// a virtual's fallback is a runtime call.
-pub fn barrier_free_stores(f: &Function) -> std::collections::HashSet<(usize, usize)> {
-    use std::collections::HashSet;
-    let nulls: HashSet<ValueId> = f
+pub fn barrier_free_stores(f: &Function) -> FxHashSet<(usize, usize)> {
+    let nulls: FxHashSet<ValueId> = f
         .blocks
         .iter()
         .flat_map(|b| b.instrs.iter())
@@ -489,9 +489,9 @@ pub fn barrier_free_stores(f: &Function) -> std::collections::HashSet<(usize, us
             _ => None,
         })
         .collect();
-    let mut out = HashSet::new();
+    let mut out = FxHashSet::default();
     for (b, blk) in f.blocks.iter().enumerate() {
-        let mut fresh: HashSet<ValueId> = HashSet::new();
+        let mut fresh: FxHashSet<ValueId> = FxHashSet::default();
         for (k, ins) in blk.instrs.iter().enumerate() {
             let target = match ins {
                 Instr::FieldSet { obj, src, .. } => Some((*obj, *src)),

@@ -4,9 +4,9 @@
 
 mod common;
 
-use std::collections::HashMap;
 
 use air::v2::ir::{CondKind, Function, Instr, Terminator};
+use air::v2::FxHashMap;
 use air::v2::passes::OptLevel;
 use air::v2::verify::verify;
 use ash_nair::eval::{Program, Val, run};
@@ -79,7 +79,7 @@ fn null_constants_and_tests_lower_and_the_lists_and_trees_come_out_right() {
     assert!(nulls("Main.build") >= 1);
     assert!(nulls("Main.make") >= 2);
 
-    let check = |functions: HashMap<usize, &Function>| {
+    let check = |functions: FxHashMap<usize, &Function>| {
         let program = Program::new(functions, &module.ints, &module.floats, &module.types.table);
         let call = |name: &str, n: i32| {
             run(&program, by_name(&done, name).findex as usize, &[Val::I(n)])

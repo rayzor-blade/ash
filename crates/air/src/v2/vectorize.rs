@@ -37,7 +37,7 @@
 
 use crate::v2::analysis::{CfgInfo, LoopForest, LoopId};
 use crate::v2::ir::*;
-use std::collections::{HashMap, HashSet};
+use crate::v2::{FxHashMap, FxHashSet};
 
 /// Why a loop cannot be vectorized. One per obstacle, in discovery order.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -240,7 +240,7 @@ fn analyze_loop(
 ) -> LoopPlan {
     let lp = forest.get(l);
     let header = lp.header;
-    let in_loop: HashSet<BlockId> = lp.blocks.iter().copied().collect();
+    let in_loop: FxHashSet<BlockId> = lp.blocks.iter().copied().collect();
     // Markers emit nothing, so they are not body.
     let body_size: usize = lp
         .blocks
@@ -388,9 +388,9 @@ fn classify_cycle(
     f: &Function,
     phi: ValueId,
     back: ValueId,
-    def_block: &HashMap<ValueId, (usize, usize)>,
-    in_loop: &HashSet<BlockId>,
-    consts: &HashMap<ValueId, i64>,
+    def_block: &FxHashMap<ValueId, (usize, usize)>,
+    in_loop: &FxHashSet<BlockId>,
+    consts: &FxHashMap<ValueId, i64>,
 ) -> Cycle {
     let Some(&(b, k)) = def_block.get(&back) else {
         return Cycle::Opaque;
@@ -463,7 +463,7 @@ fn bounds_induction(
     f: &Function,
     exit: BlockId,
     iv: ValueId,
-    in_loop: &HashSet<BlockId>,
+    in_loop: &FxHashSet<BlockId>,
 ) -> Option<Bound> {
     let Terminator::CondJump { a, b, .. } = &f.blocks[exit.idx()].term else {
         return None;
@@ -492,11 +492,11 @@ fn bounds_induction(
 /// Per-value evolution across the loop.
 fn evolutions(
     f: &Function,
-    in_loop: &HashSet<BlockId>,
+    in_loop: &FxHashSet<BlockId>,
     plan: &LoopPlan,
-    consts: &HashMap<ValueId, i64>,
-) -> HashMap<ValueId, Evolution> {
-    let mut evo: HashMap<ValueId, Evolution> = HashMap::new();
+    consts: &FxHashMap<ValueId, i64>,
+) -> FxHashMap<ValueId, Evolution> {
+    let mut evo: FxHashMap<ValueId, Evolution> = FxHashMap::default();
     if let Some((iv, stride)) = plan.induction {
         evo.insert(iv, Evolution::Induction { stride });
     }
@@ -565,8 +565,8 @@ fn evolutions(
 /// by a varying amount, division -- has no exact step and stays varying.
 fn affine_step(
     ins: &Instr,
-    evo: &HashMap<ValueId, Evolution>,
-    consts: &HashMap<ValueId, i64>,
+    evo: &FxHashMap<ValueId, Evolution>,
+    consts: &FxHashMap<ValueId, i64>,
 ) -> Option<i64> {
     // The step of an operand, and its value when it is a known constant.
     let step = |v: ValueId| match evo_of(evo, v) {
@@ -610,7 +610,7 @@ fn affine_step(
     }
 }
 
-fn evo_of(evo: &HashMap<ValueId, Evolution>, v: ValueId) -> Evolution {
+fn evo_of(evo: &FxHashMap<ValueId, Evolution>, v: ValueId) -> Evolution {
     *evo.get(&v).unwrap_or(&Evolution::Invariant)
 }
 
@@ -618,8 +618,8 @@ fn evo_of(evo: &HashMap<ValueId, Evolution>, v: ValueId) -> Evolution {
 fn classify_instr(
     f: &Function,
     ins: &Instr,
-    evo: &HashMap<ValueId, Evolution>,
-    consts: &HashMap<ValueId, i64>,
+    evo: &FxHashMap<ValueId, Evolution>,
+    consts: &FxHashMap<ValueId, i64>,
     plan: &mut LoopPlan,
 ) {
     match ins {
@@ -728,8 +728,8 @@ fn classify_instr(
 /// for loads and a conflict for stores).
 fn address_stride(
     index: ValueId,
-    evo: &HashMap<ValueId, Evolution>,
-    consts: &HashMap<ValueId, i64>,
+    evo: &FxHashMap<ValueId, Evolution>,
+    consts: &FxHashMap<ValueId, i64>,
 ) -> Option<i64> {
     if consts.contains_key(&index) {
         return Some(0);
@@ -787,8 +787,8 @@ fn check_memory(plan: &mut LoopPlan) {
 // ── small helpers ───────────────────────────────────────────────────────────
 
 /// `value -> (block, instruction index)` for every instruction-defined value.
-fn definition_blocks(f: &Function) -> HashMap<ValueId, (usize, usize)> {
-    let mut m = HashMap::new();
+fn definition_blocks(f: &Function) -> FxHashMap<ValueId, (usize, usize)> {
+    let mut m = FxHashMap::default();
     for (b, blk) in f.blocks.iter().enumerate() {
         for (k, ins) in blk.instrs.iter().enumerate() {
             if let Some(d) = ins.dst() {
@@ -804,8 +804,8 @@ fn definition_blocks(f: &Function) -> HashMap<ValueId, (usize, usize)> {
 /// itself carries — which `Instr::Int` does not (it holds a pool index). The
 /// map therefore records *which* values are integer constants, and callers
 /// treat an unknown magnitude as a non-constant stride.
-fn int_constants(f: &Function, pool: &dyn Fn(usize) -> Option<i32>) -> HashMap<ValueId, i64> {
-    let mut m = HashMap::new();
+fn int_constants(f: &Function, pool: &dyn Fn(usize) -> Option<i32>) -> FxHashMap<ValueId, i64> {
+    let mut m = FxHashMap::default();
     for blk in &f.blocks {
         for ins in &blk.instrs {
             if let Instr::Int { dst, idx } = ins {
@@ -872,8 +872,8 @@ fn term_name(t: &Terminator) -> &'static str {
 /// Whether `start`, and everything reachable from it without re-entering the
 /// loop, ends in a throw. Bounded by the block count; a cycle outside the
 /// loop that never throws simply answers `false`.
-fn always_throws(f: &Function, start: BlockId, in_loop: &HashSet<BlockId>) -> bool {
-    let mut seen: HashSet<BlockId> = HashSet::new();
+fn always_throws(f: &Function, start: BlockId, in_loop: &FxHashSet<BlockId>) -> bool {
+    let mut seen: FxHashSet<BlockId> = FxHashSet::default();
     let mut work = vec![start];
     let mut saw_throw = false;
     while let Some(b) = work.pop() {

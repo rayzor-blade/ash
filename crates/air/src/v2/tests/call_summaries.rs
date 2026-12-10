@@ -2,6 +2,7 @@
 //! solved over direct calls and used by the passes that move or reuse loads.
 
 use super::*;
+use crate::v2::FxHashMap;
 use crate::v2::facts::{CallSummary, Facts, Footprint, attach, summarize};
 
 fn summary(classes: &[AliasClass]) -> CallSummary {
@@ -324,10 +325,7 @@ fn inlining_keeps_the_summaries_of_the_calls_it_copies_in() {
 use crate::v2::facts::{attach_all, summarize_with};
 
 fn field(n: usize) -> AliasClass {
-    AliasClass::ObjField {
-        ty: t(5),
-        field: n,
-    }
+    AliasClass::ObjField { ty: t(5), field: n }
 }
 
 /// `main(o)` calls slot 0 of `o`, whose type is `t(5)`.
@@ -357,7 +355,7 @@ fn a_method_table_call_writes_what_every_function_its_slot_may_run_writes() {
     assert_eq!(all.calls[&0], both);
 
     // without the targets the call may write anything
-    let unknown = summarize_with([(0, &caller)], &HashMap::new());
+    let unknown = summarize_with([(0, &caller)], &FxHashMap::default());
     assert!(unknown.calls[&0].writes.is_any());
     // a target outside the set may write anything
     let outside = [((t(5), 0), vec![1, 9])].into_iter().collect();
@@ -411,7 +409,11 @@ fn hoisted_across_a_table_call(writes: Option<&[AliasClass]>) -> usize {
 #[test]
 fn a_summary_of_a_method_table_call_lets_a_load_leave_the_loop() {
     let class = load_class(&loop_with_load_and_table_call());
-    assert_eq!(hoisted_across_a_table_call(None), 0, "the table may run anything");
+    assert_eq!(
+        hoisted_across_a_table_call(None),
+        0,
+        "the table may run anything"
+    );
     assert_eq!(hoisted_across_a_table_call(Some(&[next_field(class)])), 1);
     assert_eq!(hoisted_across_a_table_call(Some(&[class])), 0);
     assert_eq!(hoisted_across_a_table_call(Some(&[AliasClass::Any])), 0);
@@ -442,7 +444,11 @@ fn licm_hoists_an_immutable_field_across_a_call_that_may_write_anything() {
     let hoisted = |mut f: Function| {
         run_pass(&mut f, &LoopInvariantCodeMotion, PassOptions::default()).hoisted
     };
-    assert_eq!(hoisted(loop_with_an_opaque_call(None)), 0, "without the fact");
+    assert_eq!(
+        hoisted(loop_with_an_opaque_call(None)),
+        0,
+        "without the fact"
+    );
     assert_eq!(hoisted(loop_with_an_opaque_call(Some(class))), 1);
     assert_eq!(
         hoisted(loop_with_an_opaque_call(Some(next_field(class)))),
@@ -501,7 +507,10 @@ fn merging_facts_keeps_a_field_immutable_only_if_both_sides_say_so() {
     theirs.immutable.insert((ty, field));
     mine.merge(&theirs);
     assert!(mine.immutable_field(ty, field));
-    assert!(!mine.immutable_field(ty, field + 1), "the copied body may write it");
+    assert!(
+        !mine.immutable_field(ty, field + 1),
+        "the copied body may write it"
+    );
     // a body that says nothing says nothing
     mine.merge(&Facts::default());
     assert!(mine.immutable.is_empty());

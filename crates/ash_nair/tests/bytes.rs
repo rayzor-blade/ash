@@ -5,9 +5,9 @@
 
 mod common;
 
-use std::collections::HashMap;
 
 use air::v2::ir::{CastKind, Function, Instr, Terminator};
+use air::v2::FxHashMap;
 use air::v2::passes::OptLevel;
 use air::v2::verify::verify;
 use ash_nair::eval::{Heap, Program, Val, run_in};
@@ -73,7 +73,7 @@ fn byte_operations_and_throw_lower_and_run_the_stds_array_code() {
     let length_at = module.types.slot_in(array_ty, "length").unwrap().index as usize;
     let bytes_at = module.types.slot_in(array_ty, "bytes").unwrap().index as usize;
 
-    let run = |what: &str, functions: HashMap<usize, &Function>| {
+    let run = |what: &str, functions: FxHashMap<usize, &Function>| {
         let program = Program::new(functions, &module.ints, &module.floats, &module.types.table)
             .with_strings(&module.strings)
             .with_constants(&module.constants);

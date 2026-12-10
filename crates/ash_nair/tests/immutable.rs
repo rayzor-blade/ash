@@ -4,9 +4,9 @@
 
 mod common;
 
-use std::collections::HashMap;
 
 use air::v2::ir::{Function, TypeRef};
+use air::v2::FxHashMap;
 use air::v2::passes::{OptLevel, PassManager, PassOptions};
 use air::v2::verify::verify;
 use ash_nair::eval::{Program, Val, run};
@@ -117,7 +117,7 @@ fn a_field_written_only_while_its_object_is_built_is_fixed_everywhere_but_where_
     assert_eq!(loop_loads(true), 0, "nothing writes it, so the load leaves the loop");
 
     // and the program still computes what the source means, as lowered and after the passes
-    let check = |functions: HashMap<usize, &Function>| {
+    let check = |functions: FxHashMap<usize, &Function>| {
         let program = Program::new(functions, &module.ints, &module.floats, &module.types.table);
         let call = |name: &str, n: i32| {
             run(&program, by_name(&done, name).findex as usize, &[Val::I(n)])

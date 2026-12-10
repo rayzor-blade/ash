@@ -6,7 +6,8 @@
 //! rewrite. An anonymous structure stays a reference to its record in the file, with the
 //! parameters that occur in it bound beside it, because a structure can contain itself.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use air::v2::{FxHashMap, FxHashSet};
+use std::collections::BTreeMap;
 
 use ash_tast::Tast;
 use ash_tast::format::*;
@@ -39,10 +40,10 @@ pub enum TyKind {
 pub struct Types<'a> {
     pub tast: Tast<'a>,
     kinds: Vec<TyKind>,
-    intern: HashMap<TyKind, TyId>,
-    cache: HashMap<u32, TyId>,
-    free: HashMap<u32, Vec<u32>>,
-    params: HashMap<(u32, u32), Vec<u32>>,
+    intern: FxHashMap<TyKind, TyId>,
+    cache: FxHashMap<u32, TyId>,
+    free: FxHashMap<u32, Vec<u32>>,
+    params: FxHashMap<(u32, u32), Vec<u32>>,
 }
 
 impl<'a> Types<'a> {
@@ -50,10 +51,10 @@ impl<'a> Types<'a> {
         Types {
             tast,
             kinds: Vec::new(),
-            intern: HashMap::new(),
-            cache: HashMap::new(),
-            free: HashMap::new(),
-            params: HashMap::new(),
+            intern: FxHashMap::default(),
+            cache: FxHashMap::default(),
+            free: FxHashMap::default(),
+            params: FxHashMap::default(),
         }
     }
 
@@ -162,7 +163,7 @@ impl<'a> Types<'a> {
         if let Some(f) = self.free.get(&tast) {
             return f.clone();
         }
-        let mut seen = HashSet::new();
+        let mut seen = FxHashSet::default();
         let mut out = Vec::new();
         let mut stack = vec![tast];
         while let Some(id) = stack.pop() {

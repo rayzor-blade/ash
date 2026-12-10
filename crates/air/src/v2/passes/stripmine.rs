@@ -30,6 +30,7 @@
 use super::{Pass, PassOptions, PassStats};
 use crate::v2::analysis::{CfgInfo, LoopForest};
 use crate::v2::ir::*;
+use crate::v2::{FxHashMap, FxHashSet};
 use anyhow::Result;
 
 /// Iterations between two polls, a power of two.
@@ -58,8 +59,8 @@ impl Pass for StripMine {
         let mut stats = PassStats::default();
         let cfg = CfgInfo::build(f);
         let forest = LoopForest::analyze(f, &cfg);
-        let mut constants = std::collections::HashSet::new();
-        let mut defs: std::collections::HashMap<ValueId, &Instr> = std::collections::HashMap::new();
+        let mut constants = FxHashSet::default();
+        let mut defs: FxHashMap<ValueId, &Instr> = FxHashMap::default();
         for blk in &f.blocks {
             for ins in &blk.instrs {
                 if let Instr::Int { dst, .. } = ins {
@@ -109,8 +110,8 @@ fn calls_native(f: &Function, block: BlockId) -> bool {
 /// with `k` a constant.
 fn induction(
     f: &Function,
-    defs: &std::collections::HashMap<ValueId, &Instr>,
-    constants: &std::collections::HashSet<ValueId>,
+    defs: &FxHashMap<ValueId, &Instr>,
+    constants: &FxHashSet<ValueId>,
     header: BlockId,
     latch: BlockId,
 ) -> Option<StripTest> {

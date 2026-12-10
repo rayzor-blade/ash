@@ -10,8 +10,7 @@
 //! it; any other asks the type's class value, `hl.BaseType.check`. With no catch left, the
 //! exception is raised again.
 
-use std::collections::HashSet;
-
+use air::v2::FxHashSet;
 use air::v2::ir::*;
 use ash_tast::Tast;
 use ash_tast::format::*;
@@ -39,7 +38,7 @@ fn local_of(tast: Tast, mut node: u32) -> Option<Var> {
 }
 
 /// The locals that `node` assigns, or steps with `++` and `--`.
-fn assigned_in(tast: Tast, node: u32, out: &mut HashSet<Var>) {
+fn assigned_in(tast: Tast, node: u32, out: &mut FxHashSet<Var>) {
     let n = *tast.node(node);
     let kids: Vec<u32> = tast.kid_ids(&n).collect();
     let target = match n.kind {
@@ -60,7 +59,7 @@ fn assigned_in(tast: Tast, node: u32, out: &mut HashSet<Var>) {
 }
 
 /// The locals that the body of some `try` under `node` assigns: they live in memory.
-pub(super) fn trap_written(tast: Tast, node: u32, out: &mut HashSet<Var>) {
+pub(super) fn trap_written(tast: Tast, node: u32, out: &mut FxHashSet<Var>) {
     let n = *tast.node(node);
     let kids: Vec<u32> = tast.kid_ids(&n).collect();
     if n.kind == node_kind::TRY

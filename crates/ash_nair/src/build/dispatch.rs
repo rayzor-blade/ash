@@ -4,8 +4,7 @@
 //! can override a method are known. That is what lets a call that HashLink would send through the
 //! method table be one direct call, when no class below the receiver's overrides the method.
 
-use std::collections::{HashMap, HashSet};
-
+use air::v2::{FxHashMap, FxHashSet};
 use ash_tast::format::*;
 
 use super::{Result, TypeBuilder};
@@ -242,14 +241,14 @@ impl<'a> TypeBuilder<'a> {
         // only the classes the program is made of can be an object's class: the file also holds
         // some that are declared outside it, such as the generic base of the byte-buffer arrays,
         // which exists only as its specializations
-        let made: HashSet<u32> = self
+        let made: FxHashSet<u32> = self
             .tast
             .order()
             .iter()
             .filter(|o| o.kind.get() == u32::from(module_kind::CLASS))
             .map(|o| o.id.get())
             .collect();
-        let mut children: HashMap<u32, Vec<u32>> = HashMap::new();
+        let mut children: FxHashMap<u32, Vec<u32>> = FxHashMap::default();
         for c in 0..self.classes.len() as u32 {
             if !made.contains(&c) || self.is_extern(c) {
                 continue;

@@ -7,8 +7,8 @@ use super::{
 };
 use crate::v2::analysis::{AliasClass, CfgInfo, read_class};
 use crate::v2::ir::*;
+use crate::v2::{FxHashMap, FxHashSet};
 use anyhow::Result;
-use std::collections::{HashMap, HashSet};
 
 /// Replaces recomputations with the dominating value that already holds the
 /// result.
@@ -147,10 +147,10 @@ impl Pass for GlobalValueNumbering {
 
         // Replacements to apply, and the instructions they make redundant.
         let mut rewrites: Vec<(ValueId, ValueId)> = Vec::new();
-        let mut remove: HashSet<(usize, usize)> = HashSet::new();
+        let mut remove: FxHashSet<(usize, usize)> = FxHashSet::default();
         // Value substitutions decided so far (for chained copies).
-        let mut subst: HashMap<ValueId, ValueId> = HashMap::new();
-        let resolve = |subst: &HashMap<ValueId, ValueId>, mut v: ValueId| -> ValueId {
+        let mut subst: FxHashMap<ValueId, ValueId> = FxHashMap::default();
+        let resolve = |subst: &FxHashMap<ValueId, ValueId>, mut v: ValueId| -> ValueId {
             for _ in 0..64 {
                 match subst.get(&v) {
                     Some(&n) if n != v => v = n,
@@ -160,7 +160,7 @@ impl Pass for GlobalValueNumbering {
             v
         };
 
-        let mut table: HashMap<Key, ValueId> = HashMap::new();
+        let mut table: FxHashMap<Key, ValueId> = FxHashMap::default();
         enum Item {
             Visit(usize),
             /// Bindings this block made, each with whatever it shadowed.
@@ -256,7 +256,7 @@ impl Pass for GlobalValueNumbering {
         // One walk for every rewrite. Each target resolves to a value that
         // is never itself replaced, so applying them together is applying
         // them in order.
-        let all: HashMap<ValueId, ValueId> = rewrites
+        let all: FxHashMap<ValueId, ValueId> = rewrites
             .iter()
             .map(|&(from, to)| (from, resolve(&subst, to)))
             .collect();
@@ -275,7 +275,7 @@ impl Pass for GlobalValueNumbering {
     }
 }
 
-fn can_replace(handler_inputs: &HashSet<ValueId>, v: ValueId) -> bool {
+fn can_replace(handler_inputs: &FxHashSet<ValueId>, v: ValueId) -> bool {
     !handler_inputs.contains(&v)
 }
 

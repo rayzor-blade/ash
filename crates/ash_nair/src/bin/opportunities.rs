@@ -6,7 +6,8 @@
 //! The counts are static: one per place in the source, not per execution. They size the
 //! opportunity; they do not measure a gain.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
+use air::v2::FxHashSet;
 
 use ash_nair::lower::Module;
 use ash_tast::Tast;
@@ -56,7 +57,7 @@ fn main() {
     let names = Module::new(tast);
 
     // classes that something in the file extends
-    let mut extended = HashSet::new();
+    let mut extended = FxHashSet::default();
     for c in tast.classes() {
         if c.super_type.get() != NONE {
             let t = tast.types()[c.super_type.get() as usize];
@@ -74,7 +75,7 @@ fn main() {
     }
     let (mut finals, mut interfaces, mut effectively_final) = (0, 0, 0);
     let mut uses: BTreeMap<u32, Use> = BTreeMap::new();
-    let mut declared_final = HashSet::new();
+    let mut declared_final = FxHashSet::default();
     let mut totals = Totals::default();
 
     for (ci, c) in &classes {
@@ -109,7 +110,7 @@ fn main() {
             if root == NONE {
                 continue;
             }
-            let mut targets: HashSet<u32> = HashSet::new();
+            let mut targets: FxHashSet<u32> = FxHashSet::default();
             let mut stack = vec![root];
             while let Some(id) = stack.pop() {
                 let n = tast.node(id);

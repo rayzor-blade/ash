@@ -38,10 +38,10 @@
 use super::{
     Pass, PassOptions, PassStats, RegClaims, def_sites, handler_blocks, param_values, privatize,
 };
+use crate::v2::FxHashMap;
 use crate::v2::ir::*;
 use crate::v2::module::ModuleInfo;
 use anyhow::Result;
-use std::collections::HashMap;
 
 pub struct UnboxNullableInt<'a> {
     pub info: &'a dyn ModuleInfo,
@@ -249,7 +249,7 @@ fn find_candidates(f: &Function, info: &dyn ModuleInfo) -> Vec<Candidate> {
 /// reject the candidate.
 fn collect_reads(f: &Function, info: &dyn ModuleInfo, candidates: &mut [Candidate]) {
     let defs = def_sites(f);
-    let index: HashMap<ValueId, usize> = candidates
+    let index: FxHashMap<ValueId, usize> = candidates
         .iter()
         .enumerate()
         .map(|(i, c)| (c.phi, i))
@@ -357,7 +357,7 @@ fn rewrite(
     let minus_one = f.intern_int(-1, pool);
 
     // The widenings first, each placed by what its source is defined by.
-    let mut widened: HashMap<ValueId, ValueId> = HashMap::new();
+    let mut widened: FxHashMap<ValueId, ValueId> = FxHashMap::default();
     for (_, edge) in &c.edges {
         let Edge::Widen(src) = edge else { continue };
         if widened.contains_key(src) {

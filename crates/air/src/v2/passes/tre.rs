@@ -1,9 +1,9 @@
 //! Self-recursive tail-call elimination.
 
 use super::{Pass, PassOptions, PassStats, compact_values, replace_all_uses};
+use crate::v2::FxHashMap;
 use crate::v2::ir::*;
 use anyhow::Result;
-use std::collections::HashMap;
 
 /// Turns self-recursive tail calls into a back edge to a loop header.
 ///
@@ -80,7 +80,7 @@ impl Pass for TailRecursionElim {
             return Ok(stats);
         }
 
-        let mut param_of: HashMap<u32, ValueId> = HashMap::new();
+        let mut param_of: FxHashMap<u32, ValueId> = FxHashMap::default();
         for ins in &f.blocks[0].instrs {
             if let Instr::Param { dst, reg } = ins {
                 param_of.insert(*reg, *dst);
@@ -188,7 +188,7 @@ fn find_sites(f: &Function, self_findex: usize) -> Vec<Site> {
             continue;
         }
         // Where each value defined in this block comes from.
-        let mut at: HashMap<ValueId, usize> = HashMap::new();
+        let mut at: FxHashMap<ValueId, usize> = FxHashMap::default();
         for (k, ins) in blk.instrs.iter().enumerate() {
             if let Some(d) = ins.dst() {
                 at.insert(d, k);

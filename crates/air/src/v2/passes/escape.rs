@@ -45,10 +45,9 @@
 //! HL emits for `new C(a, b)` once the constructor has been inlined, and is why
 //! this runs after [`super::inline`].
 
-use std::collections::{HashMap, HashSet};
-
 use super::super::analysis::{CfgInfo, LoopForest, LoopId};
 use super::super::ir::{BlockId, Function, Instr, ValueId};
+use crate::v2::{FxHashMap, FxHashSet};
 
 /// One allocation considered for hoisting, and the verdict.
 #[derive(Debug, Clone)]
@@ -67,7 +66,7 @@ pub struct AllocEscapeInfo {
 pub fn analyze_alloc_escapes(f: &Function, forest: &LoopForest, l: LoopId) -> Vec<AllocEscapeInfo> {
     let cfg = CfgInfo::build(f);
     let lp = forest.get(l);
-    let in_loop: HashSet<BlockId> = (0..f.blocks.len())
+    let in_loop: FxHashSet<BlockId> = (0..f.blocks.len())
         .map(|i| BlockId(i as u32))
         .filter(|&b| lp.contains(b))
         .collect();
@@ -101,8 +100,8 @@ pub fn analyze_alloc_escapes(f: &Function, forest: &LoopForest, l: LoopId) -> Ve
 ///
 /// Phis are followed transitively, so a chain of phis feeding nothing is
 /// correctly reported as feeding nothing.
-pub(crate) fn transitively_used(f: &Function) -> HashSet<ValueId> {
-    let mut live: HashSet<ValueId> = HashSet::new();
+pub(crate) fn transitively_used(f: &Function) -> FxHashSet<ValueId> {
+    let mut live: FxHashSet<ValueId> = FxHashSet::default();
     for block in &f.blocks {
         for ins in &block.instrs {
             live.extend(ins.uses());
@@ -129,8 +128,8 @@ pub(crate) fn transitively_used(f: &Function) -> HashSet<ValueId> {
 fn escape_reason(
     f: &Function,
     cfg: &CfgInfo,
-    in_loop: &HashSet<BlockId>,
-    live: &HashSet<ValueId>,
+    in_loop: &FxHashSet<BlockId>,
+    live: &FxHashSet<ValueId>,
     v: ValueId,
     def_block: BlockId,
     def_idx: usize,
@@ -138,10 +137,10 @@ fn escape_reason(
     // Fields the loop reads, and fields written in a block that dominates every
     // read. The read set must be covered by the written set, or a later
     // iteration could see what the previous one left behind.
-    let mut read_fields: HashSet<usize> = HashSet::new();
-    let mut written_dominating: HashSet<usize> = HashSet::new();
-    let mut read_blocks: HashMap<usize, Vec<BlockId>> = HashMap::new();
-    let mut write_blocks: HashMap<usize, Vec<BlockId>> = HashMap::new();
+    let mut read_fields: FxHashSet<usize> = FxHashSet::default();
+    let mut written_dominating: FxHashSet<usize> = FxHashSet::default();
+    let mut read_blocks: FxHashMap<usize, Vec<BlockId>> = FxHashMap::default();
+    let mut write_blocks: FxHashMap<usize, Vec<BlockId>> = FxHashMap::default();
 
     for (b, block) in f.blocks.iter().enumerate() {
         let bid = BlockId(b as u32);
@@ -219,10 +218,10 @@ pub fn hoistable_allocs(f: &Function, forest: &LoopForest, l: LoopId) -> Vec<(Bl
 }
 
 /// Per-loop counts, for reporting how much of a program this can reach.
-pub fn summarize(f: &Function) -> HashMap<&'static str, usize> {
+pub fn summarize(f: &Function) -> FxHashMap<&'static str, usize> {
     let cfg = CfgInfo::build(f);
     let forest = LoopForest::analyze(f, &cfg);
-    let mut counts: HashMap<&'static str, usize> = HashMap::new();
+    let mut counts: FxHashMap<&'static str, usize> = FxHashMap::default();
     for l in forest.innermost_first() {
         for info in analyze_alloc_escapes(f, &forest, l) {
             *counts

@@ -6,8 +6,7 @@
 //! only when some class in the program overrides it, an interface is a structure of its
 //! methods, and an implemented interface occupies a field of its own.
 
-use std::collections::{HashMap, HashSet};
-
+use air::v2::{FxHashMap, FxHashSet};
 use ash_tast::Tast;
 use ash_tast::format::*;
 
@@ -54,23 +53,23 @@ enum Delayed {
 pub struct TypeBuilder<'a> {
     tast: Tast<'a>,
     classes: Vec<ClassInfo>,
-    by_name: HashMap<String, u32>,
+    by_name: FxHashMap<String, u32>,
     /// `(method name, class name)`: some class below this one overrides the method.
-    overrides: HashSet<(String, String)>,
+    overrides: FxHashSet<(String, String)>,
     /// Each class's direct subclasses.
-    children: HashMap<u32, Vec<u32>>,
+    children: FxHashMap<u32, Vec<u32>>,
     pub table: TypeTable,
-    cached: HashMap<String, TypeIx>,
-    anons: HashMap<u32, TypeIx>,
+    cached: FxHashMap<String, TypeIx>,
+    anons: FxHashMap<u32, TypeIx>,
     /// Types being resolved, with the definition once it exists: how a recursive abstract
     /// finds the type it is part of.
     rec: Vec<(u32, Option<TypeIx>)>,
     depth: u32,
     delayed: Vec<Delayed>,
-    fun_ids: HashMap<(String, String), u32>,
+    fun_ids: FxHashMap<(String, String), u32>,
     /// `(class name, function name)` by function index.
     pub fun_names: Vec<(String, String)>,
-    global_ids: HashMap<String, u32>,
+    global_ids: FxHashMap<String, u32>,
 }
 
 const ARRAY_IMPLS: [&str; 6] = [
@@ -92,7 +91,7 @@ fn statics_name(name: &str) -> String {
 impl<'a> TypeBuilder<'a> {
     pub fn new(tast: Tast<'a>) -> TypeBuilder<'a> {
         let mut classes = Vec::with_capacity(tast.classes().len());
-        let mut by_name = HashMap::new();
+        let mut by_name = FxHashMap::default();
         for (id, c) in tast.classes().iter().enumerate() {
             let name = tast.opt_string(c.name).unwrap_or("").to_owned();
             let flags = c.flags.get();
@@ -131,17 +130,17 @@ impl<'a> TypeBuilder<'a> {
             tast,
             classes,
             by_name,
-            overrides: HashSet::new(),
-            children: HashMap::new(),
+            overrides: FxHashSet::default(),
+            children: FxHashMap::default(),
             table: TypeTable::default(),
-            cached: HashMap::new(),
-            anons: HashMap::new(),
+            cached: FxHashMap::default(),
+            anons: FxHashMap::default(),
             rec: Vec::new(),
             depth: 0,
             delayed: Vec::new(),
-            fun_ids: HashMap::new(),
+            fun_ids: FxHashMap::default(),
             fun_names: Vec::new(),
-            global_ids: HashMap::new(),
+            global_ids: FxHashMap::default(),
         };
         b.find_overrides();
         b.find_children();
@@ -183,9 +182,7 @@ impl<'a> TypeBuilder<'a> {
         self.classes[c as usize].flags & class_flag::EXTERN != 0
             || matches!(
                 self.classes[c as usize].name.as_str(),
-                "hl.types.BytesIterator"
-                    | "hl.types.BytesKeyValueIterator"
-                    | "hl.types.ArrayBytes"
+                "hl.types.BytesIterator" | "hl.types.BytesKeyValueIterator" | "hl.types.ArrayBytes"
             )
     }
 

@@ -1,7 +1,6 @@
 //! Compares the type table computed from a program with the one a `.hl` file carries.
 
-use std::collections::HashSet;
-
+use air::v2::FxHashSet;
 use ash_tast::Tast;
 use ash_tast::format::module_kind;
 
@@ -10,8 +9,8 @@ use crate::hl::{EnumType, HlType, Proto, TypeTable};
 /// Names of the types the program defines: its classes with their statics objects, and its enums.
 #[derive(Default)]
 pub struct ProgramNames {
-    pub objects: HashSet<String>,
-    pub enums: HashSet<String>,
+    pub objects: FxHashSet<String>,
+    pub enums: FxHashSet<String>,
 }
 
 pub fn program_names(tast: &Tast) -> ProgramNames {

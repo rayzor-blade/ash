@@ -4,9 +4,9 @@
 
 mod common;
 
-use std::collections::HashMap;
 
 use air::v2::analysis::AliasClass;
+use air::v2::FxHashMap;
 use air::v2::ir::{Function, Instr};
 use air::v2::passes::{OptLevel, PassManager, PassOptions};
 use air::v2::verify::verify;
@@ -63,7 +63,7 @@ fn objects_lower_run_and_let_a_summarized_call_keep_a_load_out_of_the_loop() {
             .unwrap_or_else(|e| panic!("{} does not verify: {e}\n{}", l.name, l.function.dump()));
     }
 
-    let check = |functions: HashMap<usize, &Function>| {
+    let check = |functions: FxHashMap<usize, &Function>| {
         let program = Program::new(functions, &module.ints, &module.floats, &module.types.table);
         let call = |name: &str, args: &[Val]| {
             run(&program, by_name(&done, name).findex as usize, args)

@@ -40,6 +40,7 @@
 use super::analysis::{AliasClass, CfgInfo, may_clobber};
 use super::ir::*;
 use super::module::{ModuleInfo, NO_MODULE_INFO};
+use crate::v2::{FxHashMap, FxHashSet};
 use anyhow::{Result, bail};
 
 pub mod celldse;
@@ -190,8 +191,8 @@ pub fn survey_closure_targets(
         return (0, 0, 0);
     }
     // ValueId -> the instruction that defines it, and whether it is a phi.
-    let mut def_static: std::collections::HashMap<u32, usize> = Default::default();
-    let mut phi_incoming: std::collections::HashMap<u32, Vec<u32>> = Default::default();
+    let mut def_static: FxHashMap<u32, usize> = Default::default();
+    let mut phi_incoming: FxHashMap<u32, Vec<u32>> = Default::default();
     for b in &f.blocks {
         for phi in &b.phis {
             phi_incoming.insert(phi.dst.0, phi.incoming.iter().map(|(_, v)| v.0).collect());
@@ -206,7 +207,7 @@ pub fn survey_closure_targets(
     // static type plus the field slot names the target, provided no subtype
     // overrides that slot. Counted here by distinct (receiver type, slot) so
     // the size of that opportunity is visible next to the closure one.
-    let mut methods: std::collections::HashSet<(u32, usize)> = Default::default();
+    let mut methods: FxHashSet<(u32, usize)> = Default::default();
     let mut method_sites = 0usize;
     let mut method_resolved = 0usize;
     for b in &f.blocks {
@@ -653,7 +654,7 @@ pub fn handler_blocks(f: &Function) -> Vec<bool> {
 /// edge to run a copy on — so no pass rewrites the value or its register.
 /// Every value that is an incoming of a phi in a handler block: the set
 /// [`feeds_handler_phi`] asks about, for a pass that asks it many times.
-pub fn handler_phi_inputs(f: &Function, handlers: &[bool]) -> std::collections::HashSet<ValueId> {
+pub fn handler_phi_inputs(f: &Function, handlers: &[bool]) -> FxHashSet<ValueId> {
     f.blocks
         .iter()
         .enumerate()
@@ -679,10 +680,7 @@ pub fn feeds_handler_phi(f: &Function, handlers: &[bool], v: ValueId) -> bool {
 /// Redirect every use of a key of `subst` to its value, in one walk of the
 /// function. Each value must be final: one that is itself a key would be
 /// left behind. Returns the number of uses rewritten.
-pub fn replace_uses(
-    f: &mut Function,
-    subst: &std::collections::HashMap<ValueId, ValueId>,
-) -> usize {
+pub fn replace_uses(f: &mut Function, subst: &FxHashMap<ValueId, ValueId>) -> usize {
     if subst.is_empty() {
         return 0;
     }

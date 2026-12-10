@@ -4,7 +4,7 @@
 //! no special case. An object, enum or structure type is a definition in its own arena and a
 //! `TypeIx` names it.
 
-use std::collections::HashMap;
+use air::v2::FxHashMap;
 
 pub type TypeIx = usize;
 pub type ObjIx = usize;
@@ -66,7 +66,7 @@ pub struct ObjType {
     /// Function index per virtual slot, including the superclass's. Not part of the file.
     pub virtuals: Vec<u32>,
     /// Field or method name to `(index, type)`; a virtual method is `-slot - 1`. Not part of the file.
-    pub index: HashMap<String, (i32, TypeIx)>,
+    pub index: FxHashMap<String, (i32, TypeIx)>,
     /// The field that holds each implemented interface, by interface type. Not part of the file.
     pub interfaces: Vec<(TypeIx, u32)>,
 }
@@ -85,7 +85,7 @@ pub struct TypeTable {
     pub enums: Vec<EnumType>,
     pub virts: Vec<Vec<(String, TypeIx)>>,
     pub globals: Vec<(String, TypeIx)>,
-    intern: HashMap<HlType, TypeIx>,
+    intern: FxHashMap<HlType, TypeIx>,
 }
 
 impl TypeTable {

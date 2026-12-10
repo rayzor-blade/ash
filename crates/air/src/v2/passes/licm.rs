@@ -4,10 +4,10 @@ use super::{
     Pass, PassOptions, PassStats, RegClaims, def_sites, feeds_handler_phi, handler_blocks,
     param_values, privatize,
 };
+use crate::v2::FxHashSet;
 use crate::v2::analysis::{CfgInfo, LoopForest, LoopId, may_clobber, read_class};
 use crate::v2::ir::*;
 use anyhow::{Result, bail};
-use std::collections::HashSet;
 
 /// Incoming phi sources: `(predecessor block, value)` pairs.
 type PhiSources = Vec<(BlockId, ValueId)>;
@@ -45,7 +45,7 @@ impl Pass for LoopInvariantCodeMotion {
 
     fn run(&self, f: &mut Function, _opts: &PassOptions) -> Result<PassStats> {
         let mut stats = PassStats::default();
-        let mut skip: HashSet<BlockId> = HashSet::new();
+        let mut skip: FxHashSet<BlockId> = FxHashSet::default();
 
         for _ in 0..MAX_ROUNDS {
             let cfg = CfgInfo::build(f);
@@ -173,7 +173,7 @@ impl Pass for LoopAllocHoisting {
 
     fn run(&self, f: &mut Function, _opts: &PassOptions) -> Result<PassStats> {
         let mut stats = PassStats::default();
-        let mut skip: HashSet<BlockId> = HashSet::new();
+        let mut skip: FxHashSet<BlockId> = FxHashSet::default();
 
         for _ in 0..MAX_ROUNDS {
             let cfg = CfgInfo::build(f);

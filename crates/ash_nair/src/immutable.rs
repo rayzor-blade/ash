@@ -14,8 +14,7 @@
 //!
 //! The answer holds for a closed program: no hot reload, no code the file does not contain.
 
-use std::collections::{HashMap, HashSet};
-
+use air::v2::{FxHashMap, FxHashSet};
 use ash_tast::Tast;
 use ash_tast::format::*;
 
@@ -63,7 +62,8 @@ fn write_target(tast: Tast, lhs: u32) -> Option<Target> {
             via_this: is_const(tast, obj, const_kind::THIS),
         });
     }
-    matches!(n.a.get(), field_access::ANON | field_access::DYNAMIC).then(|| Target::Named(n.b.get()))
+    matches!(n.a.get(), field_access::ANON | field_access::DYNAMIC)
+        .then(|| Target::Named(n.b.get()))
 }
 
 /// What a walk over one function body found.
@@ -79,7 +79,7 @@ struct Body {
 fn walk(tast: Tast, root: u32) -> Body {
     let mut body = Body::default();
     let mut this_uses = Vec::new();
-    let mut safe = HashSet::new();
+    let mut safe = FxHashSet::default();
     let mut stack = vec![root];
     while let Some(id) = stack.pop() {
         let n = tast.node(id);
@@ -89,7 +89,9 @@ fn walk(tast: Tast, root: u32) -> Body {
                 let op = BINOPS[n.a.get() as usize];
                 if matches!(op, "OpAssign" | "OpAssignOp") && kids.len() == 2 {
                     match write_target(tast, kids.start) {
-                        Some(Target::Field { field, via_this }) => body.writes.push((field, via_this)),
+                        Some(Target::Field { field, via_this }) => {
+                            body.writes.push((field, via_this))
+                        }
                         Some(Target::Named(name)) => body.named_writes.push(name),
                         None => {}
                     }
@@ -99,7 +101,9 @@ fn walk(tast: Tast, root: u32) -> Body {
                 let op = UNOPS[n.a.get() as usize];
                 if matches!(op, "OpIncrement" | "OpDecrement") && kids.len() == 1 {
                     match write_target(tast, kids.start) {
-                        Some(Target::Field { field, via_this }) => body.writes.push((field, via_this)),
+                        Some(Target::Field { field, via_this }) => {
+                            body.writes.push((field, via_this))
+                        }
                         Some(Target::Named(name)) => body.named_writes.push(name),
                         None => {}
                     }
@@ -119,7 +123,9 @@ fn walk(tast: Tast, root: u32) -> Body {
                     safe.insert(callee);
                 }
                 let c = tast.node(callee);
-                if c.kind == node_kind::FIELD && c.a.get() == field_access::STATIC && c.b.get() != NONE
+                if c.kind == node_kind::FIELD
+                    && c.a.get() == field_access::STATIC
+                    && c.b.get() != NONE
                 {
                     let field = tast.fields()[c.b.get() as usize];
                     let class = tast.classes()[field.owner.get() as usize];
@@ -148,18 +154,19 @@ fn walk(tast: Tast, root: u32) -> Body {
 }
 
 /// The instance variables nothing writes once their object is built, by field id.
-pub fn immutable_fields(tast: Tast) -> HashSet<u32> {
+pub fn immutable_fields(tast: Tast) -> FxHashSet<u32> {
     let classes = tast.classes();
     let parent: Vec<Option<u32>> = classes
         .iter()
         .map(|c| {
-            let t = (c.super_type.get() != NONE).then(|| tast.types()[c.super_type.get() as usize])?;
+            let t =
+                (c.super_type.get() != NONE).then(|| tast.types()[c.super_type.get() as usize])?;
             (t.kind == type_kind::CLASS).then(|| t.def.get())
         })
         .collect();
 
     // the class whose constructor a function is
-    let mut constructor_of: HashMap<u32, u32> = HashMap::new();
+    let mut constructor_of: FxHashMap<u32, u32> = FxHashMap::default();
     for (ci, c) in classes.iter().enumerate() {
         for f in c.fields_first.get()..c.fields_first.get() + c.fields_count.get() {
             let fr = tast.fields()[f as usize];
@@ -172,17 +179,17 @@ pub fn immutable_fields(tast: Tast) -> HashSet<u32> {
         }
     }
 
-    let mut disqualified: HashSet<u32> = HashSet::new();
-    let mut named: HashSet<&str> = HashSet::new();
-    let mut leaky: HashSet<u32> = HashSet::new();
-    let mut constructor_writers: HashMap<u32, HashSet<u32>> = HashMap::new();
+    let mut disqualified: FxHashSet<u32> = FxHashSet::default();
+    let mut named: FxHashSet<&str> = FxHashSet::default();
+    let mut leaky: FxHashSet<u32> = FxHashSet::default();
+    let mut constructor_writers: FxHashMap<u32, FxHashSet<u32>> = FxHashMap::default();
     for (fi, func) in tast.funcs().iter().enumerate() {
         if func.root.get() == NONE {
             continue;
         }
         let body = walk(tast, func.root.get());
         if body.reflective_write {
-            return HashSet::new();
+            return FxHashSet::default();
         }
         for name in body.named_writes {
             named.insert(tast.string(name));
@@ -218,7 +225,7 @@ pub fn immutable_fields(tast: Tast) -> HashSet<u32> {
         }
     };
 
-    let mut out = HashSet::new();
+    let mut out = FxHashSet::default();
     for (ci, c) in classes.iter().enumerate() {
         let flags = c.flags.get();
         if flags & (class_flag::EXTERN | class_flag::INTERFACE | class_flag::TYPE_PARAM) != 0 {

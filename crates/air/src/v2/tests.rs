@@ -25,7 +25,7 @@ use super::passes::{
 use super::serialize::{Serialized, serialize};
 use super::verify::{check_cfg_equivalent, condense_cfg, verify};
 use crate::opcodes::*;
-use std::collections::HashMap;
+use crate::v2::FxHashMap;
 
 fn t(n: u32) -> TypeRef {
     TypeRef(n)
@@ -86,14 +86,14 @@ fn assert_exact(ops: &[Opcode], reg_types: &[TypeRef]) -> Serialized {
 #[derive(Default)]
 struct MiniModule<'a> {
     ints: Vec<i32>,
-    funs: HashMap<usize, (&'a [Opcode], usize)>,
+    funs: FxHashMap<usize, (&'a [Opcode], usize)>,
 }
 
 impl<'a> MiniModule<'a> {
     fn new(ints: &[i32]) -> Self {
         MiniModule {
             ints: ints.to_vec(),
-            funs: HashMap::new(),
+            funs: FxHashMap::default(),
         }
     }
     fn with_fun(mut self, findex: usize, ops: &'a [Opcode], num_regs: usize) -> Self {
@@ -2361,7 +2361,7 @@ fn count_instrs(f: &Function, pred: impl Fn(&Instr) -> bool) -> usize {
 
 /// Evaluate a float function over the IR, so `Fma` semantics are observable.
 fn eval_f64(f: &Function, floats: &[f64], args: &[f64]) -> f64 {
-    let mut vals: HashMap<ValueId, f64> = HashMap::new();
+    let mut vals: FxHashMap<ValueId, f64> = FxHashMap::default();
     let mut cur = BlockId(0);
     let mut prev: Option<BlockId> = None;
     for _ in 0..10_000 {
@@ -5391,7 +5391,10 @@ fn inlined_code_keeps_the_callee_position_and_names_the_call() {
     assert_eq!(super::positions::positions_by_pc(&f, &layout), pos);
     let rematerialized = serialize(&f).expect("materialize flat consumer");
     assert_eq!(ops_text(&rematerialized.ops), expected_ops);
-    assert_eq!(super::serialize::SerializedLayout::from(rematerialized), layout);
+    assert_eq!(
+        super::serialize::SerializedLayout::from(rematerialized),
+        layout
+    );
     let add_pc = ser
         .ops
         .iter()
@@ -8620,7 +8623,10 @@ fn a_branch_to_the_next_block_is_written_as_its_negation_with_no_jump_after_it()
     let (done, rest) = (BlockId(1), BlockId(2));
     f.blocks.push(Block {
         phis: vec![],
-        instrs: vec![Instr::Param { dst: n, reg: 0 }, Instr::Int { dst: two, idx: 0 }],
+        instrs: vec![
+            Instr::Param { dst: n, reg: 0 },
+            Instr::Int { dst: two, idx: 0 },
+        ],
         term: Terminator::CondJump {
             cond: CondKind::SLt,
             a: n,
@@ -8642,7 +8648,9 @@ fn a_branch_to_the_next_block_is_written_as_its_negation_with_no_jump_after_it()
         term: Terminator::Ret { value: m },
         handler: None,
     });
-    let ops = crate::v2::serialize::serialize(&f).expect("it serializes").ops;
+    let ops = crate::v2::serialize::serialize(&f)
+        .expect("it serializes")
+        .ops;
     assert!(
         ops.iter().any(|o| matches!(o, Opcode::JSGte { .. })),
         "{ops:?}"

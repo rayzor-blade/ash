@@ -119,6 +119,10 @@ pub mod verify;
 #[cfg(test)]
 mod tests;
 
+/// The tables of the passes hash ids of the program being compiled, so they use a fixed, fast
+/// hasher; the standard one is seeded per process and costs several times as much per key.
+pub use rustc_hash::{FxHashMap, FxHashSet};
+
 pub use analysis::{AliasClass, CfgInfo, LoopForest, LoopId, NaturalLoop};
 pub use facts::{CallSummary, Facts, Footprint};
 pub use ir::{

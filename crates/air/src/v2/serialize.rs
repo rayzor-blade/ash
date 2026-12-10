@@ -37,8 +37,9 @@ use crate::opcodes::{
     Opcode, RefBytes, RefEnumConstruct, RefField, RefFloat, RefFun, RefGlobal, RefInt, RefString,
     RefType, Reg,
 };
+use crate::v2::FxHashSet;
 use anyhow::{Result, bail};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 
 /// A sequence of `(dst, src)` register moves.
 type Movs = Vec<(u32, u32)>;
@@ -303,7 +304,7 @@ fn serialize_inner(f: &Function, int_base: usize) -> Result<Serialized> {
 
     // Handler blocks can be entered exceptionally: no program point exists to
     // run copies there.
-    let mut handler_blocks: HashSet<usize> = HashSet::new();
+    let mut handler_blocks: FxHashSet<usize> = FxHashSet::default();
     for blk in &f.blocks {
         if let Some(h) = blk.handler {
             handler_blocks.insert(h.idx());
@@ -348,7 +349,7 @@ fn serialize_inner(f: &Function, int_base: usize) -> Result<Serialized> {
 
     for (&(p, s), movs) in &seq_copies {
         let term = &f.blocks[p].term;
-        let distinct: HashSet<usize> = term.successors().iter().map(|b| b.idx()).collect();
+        let distinct: FxHashSet<usize> = term.successors().iter().map(|b| b.idx()).collect();
         if distinct.len() == 1 {
             // Single successor: run copies at the end of p itself.
             inline[p] = Some(movs.clone());

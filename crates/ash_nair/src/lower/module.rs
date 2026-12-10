@@ -1,9 +1,8 @@
 //! The module being built: the functions asked for and lowered, the types, and the constant pools
 //! the instructions index.
 
-use std::collections::{HashMap, HashSet};
-
 use air::v2::ir::*;
+use air::v2::{FxHashMap, FxHashSet};
 use ash_tast::Tast;
 use ash_tast::format::*;
 
@@ -62,27 +61,27 @@ pub struct Module<'a> {
     pub types: TypeBuilder<'a>,
     pub(super) tast: Tast<'a>,
     pub natives: Vec<Native>,
-    pub(super) requested: HashSet<u32>,
+    pub(super) requested: FxHashSet<u32>,
     pub(super) pending: Vec<u32>,
     /// The functions some lowered body calls.
-    pub(super) called: HashSet<u32>,
+    pub(super) called: FxHashSet<u32>,
     /// The function expressions met so far, by the function's id in the file, and the ones not
     /// lowered yet.
-    pub(super) closures: HashMap<u32, ClosureFn>,
+    pub(super) closures: FxHashMap<u32, ClosureFn>,
     pending_closures: Vec<u32>,
     /// The type of the environment that holds these types, each one a captured variable.
-    env_types: HashMap<Vec<TypeIx>, TypeIx>,
+    env_types: FxHashMap<Vec<TypeIx>, TypeIx>,
     /// The functions a call through a method table may run, by the receiver's type and the slot.
-    pub table_calls: HashMap<(TypeRef, usize), Vec<usize>>,
+    pub table_calls: FxHashMap<(TypeRef, usize), Vec<usize>>,
     pub ints: Vec<i32>,
-    pub(super) int_at: HashMap<i32, usize>,
+    pub(super) int_at: FxHashMap<i32, usize>,
     pub floats: Vec<f64>,
-    pub(super) float_at: HashMap<u64, usize>,
+    pub(super) float_at: FxHashMap<u64, usize>,
     pub strings: Vec<String>,
-    pub(super) string_at: HashMap<String, usize>,
+    pub(super) string_at: FxHashMap<String, usize>,
     /// The global that holds each string literal's `String` object, and the constants to put in
     /// them when the module starts.
-    pub(super) string_globals: HashMap<String, u32>,
+    pub(super) string_globals: FxHashMap<String, u32>,
     pub constants: Vec<Constant>,
 }
 
@@ -92,20 +91,20 @@ impl<'a> Module<'a> {
             types: TypeBuilder::new(tast),
             tast,
             natives: Vec::new(),
-            requested: HashSet::new(),
+            requested: FxHashSet::default(),
             pending: Vec::new(),
-            called: HashSet::new(),
-            closures: HashMap::new(),
+            called: FxHashSet::default(),
+            closures: FxHashMap::default(),
             pending_closures: Vec::new(),
-            env_types: HashMap::new(),
-            table_calls: HashMap::new(),
+            env_types: FxHashMap::default(),
+            table_calls: FxHashMap::default(),
             ints: Vec::new(),
-            int_at: HashMap::new(),
+            int_at: FxHashMap::default(),
             floats: Vec::new(),
-            float_at: HashMap::new(),
+            float_at: FxHashMap::default(),
             strings: Vec::new(),
-            string_at: HashMap::new(),
-            string_globals: HashMap::new(),
+            string_at: FxHashMap::default(),
+            string_globals: FxHashMap::default(),
             constants: Vec::new(),
         }
     }
@@ -203,7 +202,7 @@ impl<'a> Module<'a> {
             };
             out.push(lowered);
         }
-        let defined: HashSet<u32> = out
+        let defined: FxHashSet<u32> = out
             .iter()
             .map(|l| l.findex)
             .chain(self.natives.iter().map(|n| n.findex))
@@ -362,7 +361,7 @@ impl<'a> Module<'a> {
     /// A stub for each method that an object's method table or bindings name and that `lowered`
     /// and the natives do not define, ready to be written into the file with the rest.
     pub fn stubs_for_layouts(&mut self, lowered: &[Lowered]) -> Result<Vec<Lowered>> {
-        let defined: HashSet<u32> = lowered
+        let defined: FxHashSet<u32> = lowered
             .iter()
             .map(|l| l.findex)
             .chain(self.natives.iter().map(|n| n.findex))

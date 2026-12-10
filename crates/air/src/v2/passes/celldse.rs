@@ -45,18 +45,17 @@
 //! `Block::handler` on the storing block is not the whole exceptional CFG, and
 //! a store-removing pass has to be right rather than close.
 
-use std::collections::{HashMap, HashSet};
-
 use super::{Pass, PassOptions, PassStats};
 use crate::v2::ir::*;
+use crate::v2::{FxHashMap, FxHashSet};
 use anyhow::Result;
 
 pub struct DeadCellStoreElim;
 
 /// For each cell whose address is taken, the blocks where an indirect access
 /// could already hold that address: those reachable from a block that takes it.
-fn address_reachable(f: &Function) -> HashMap<u32, HashSet<usize>> {
-    let mut origins: HashMap<u32, Vec<usize>> = HashMap::new();
+fn address_reachable(f: &Function) -> FxHashMap<u32, FxHashSet<usize>> {
+    let mut origins: FxHashMap<u32, Vec<usize>> = FxHashMap::default();
     for (bi, b) in f.blocks.iter().enumerate() {
         for i in &b.instrs {
             if let Instr::CellRef { cell, .. } = i {
@@ -69,9 +68,9 @@ fn address_reachable(f: &Function) -> HashMap<u32, HashSet<usize>> {
         .iter()
         .map(|b| b.term.successors().iter().map(|s| s.idx()).collect())
         .collect();
-    let mut out: HashMap<u32, HashSet<usize>> = HashMap::new();
+    let mut out: FxHashMap<u32, FxHashSet<usize>> = FxHashMap::default();
     for (cell, starts) in origins {
-        let mut seen: HashSet<usize> = HashSet::new();
+        let mut seen: FxHashSet<usize> = FxHashSet::default();
         let mut work = starts;
         while let Some(b) = work.pop() {
             if !seen.insert(b) {
@@ -102,8 +101,8 @@ fn may_access_escaped_cell(i: &Instr) -> bool {
 
 /// Cells the instructions actually mention. Read from the code rather than
 /// `f.cells`, so the pass does not depend on how lowering sizes that table.
-fn cells_used(f: &Function) -> HashSet<u32> {
-    let mut all = HashSet::new();
+fn cells_used(f: &Function) -> FxHashSet<u32> {
+    let mut all = FxHashSet::default();
     for b in &f.blocks {
         for i in &b.instrs {
             match i {
@@ -125,9 +124,9 @@ fn cells_used(f: &Function) -> HashSet<u32> {
 fn transfer(
     f: &Function,
     block: usize,
-    mut dead: HashSet<u32>,
-    reach: &HashMap<u32, HashSet<usize>>,
-) -> HashSet<u32> {
+    mut dead: FxHashSet<u32>,
+    reach: &FxHashMap<u32, FxHashSet<usize>>,
+) -> FxHashSet<u32> {
     for i in f.blocks[block].instrs.iter().rev() {
         match i {
             Instr::CellSet { cell, .. } => {
@@ -181,7 +180,7 @@ impl Pass for DeadCellStoreElim {
             .map(|b| b.term.successors().iter().map(|s| s.idx()).collect())
             .collect();
 
-        let meet = |dead_in: &Vec<HashSet<u32>>, b: usize| -> HashSet<u32> {
+        let meet = |dead_in: &Vec<FxHashSet<u32>>, b: usize| -> FxHashSet<u32> {
             if succs[b].is_empty() {
                 all_cells.clone()
             } else {
@@ -191,7 +190,7 @@ impl Pass for DeadCellStoreElim {
             }
         };
 
-        let mut dead_in: Vec<HashSet<u32>> = vec![all_cells.clone(); f.blocks.len()];
+        let mut dead_in: Vec<FxHashSet<u32>> = vec![all_cells.clone(); f.blocks.len()];
         for _ in 0..f.blocks.len() * 2 + 4 {
             let mut changed = false;
             for b in (0..f.blocks.len()).rev() {

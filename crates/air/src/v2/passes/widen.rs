@@ -32,8 +32,8 @@ use super::{Pass, PassOptions, PassStats};
 use crate::v2::analysis::{CfgInfo, LoopForest};
 use crate::v2::ir::*;
 use crate::v2::vectorize::{self, LoopPlan, Reduction, VecOptions};
+use crate::v2::{FxHashMap, FxHashSet};
 use anyhow::Result;
-use std::collections::{HashMap, HashSet};
 
 /// Lanes per vector for an element `bytes` wide: as many as fill one
 /// machine vector. One count per loop, because lane `i` of every vector in
@@ -588,7 +588,7 @@ impl Lanes {
     }
 }
 
-fn loop_blocks(f: &Function, header: BlockId) -> HashSet<BlockId> {
+fn loop_blocks(f: &Function, header: BlockId) -> FxHashSet<BlockId> {
     let cfg = CfgInfo::build(f);
     let forest = LoopForest::analyze(f, &cfg);
     forest
@@ -659,7 +659,7 @@ fn widen_loop(
 
     // Which values become vectors: every loaded value, and transitively every
     // elementwise result computed from one.
-    let mut widened: HashMap<ValueId, ValueId> = HashMap::new();
+    let mut widened: FxHashMap<ValueId, ValueId> = FxHashMap::default();
     for a in plan.accesses.iter().filter(|a| !a.is_store) {
         let (ty, reg) = (f.value_ty(a.at), f.value_reg(a.at));
         let w = f.new_vector_value(ty, reg, vf);
@@ -716,7 +716,7 @@ fn widen_loop(
     }
 
     // Stores the analysis accepted, by the value they write.
-    let store_vals: HashSet<ValueId> = plan
+    let store_vals: FxHashSet<ValueId> = plan
         .accesses
         .iter()
         .filter(|a| a.is_store)
@@ -730,7 +730,7 @@ fn widen_loop(
     // after the loop. Those need a lane mask or a lane extract, and until the
     // IR has one the honest answer is to refuse rather than to leave a name
     // with nothing behind it.
-    let reduction_phis: HashSet<ValueId> = plan.reductions.iter().map(|r| r.phi).collect();
+    let reduction_phis: FxHashSet<ValueId> = plan.reductions.iter().map(|r| r.phi).collect();
     for (bi, blk) in f.blocks.iter().enumerate() {
         let inside = body.contains(&BlockId(bi as u32));
         // An accumulator read after the loop is what `collapse_reduction`
@@ -788,7 +788,7 @@ fn widen_loop(
     // is the contiguous one for its kind and element width. Taking it from
     // the analysis rather than a table keyed on the kind is what lets a
     // byte-indexed access carry its element's width instead of a guess.
-    let access_stride: HashMap<ValueId, u32> = plan
+    let access_stride: FxHashMap<ValueId, u32> = plan
         .accesses
         .iter()
         .map(|a| (a.at, a.stride.unsigned_abs() as u32))
@@ -852,7 +852,7 @@ fn widen_loop(
     // once, after the last vector iteration and before anything that reads
     // the sum -- which with a remainder is the remainder itself, not the
     // block the loop eventually leaves to.
-    let mut totals: HashMap<ValueId, ValueId> = HashMap::new();
+    let mut totals: FxHashMap<ValueId, ValueId> = FxHashMap::default();
     let mut tail = plan.bound.ok_or(Decline::TripCountNotConstant)?.exit;
     if !plan.reductions.is_empty() {
         tail = splice_exit_block(f, plan)?;
@@ -913,7 +913,7 @@ fn collapse_reduction(
     f: &mut Function,
     plan: &LoopPlan,
     r: &Reduction,
-    widened: &HashMap<ValueId, ValueId>,
+    widened: &FxHashMap<ValueId, ValueId>,
     mid: BlockId,
     finishes_here: bool,
     info: &dyn crate::v2::module::ModuleInfo,
@@ -1022,7 +1022,7 @@ fn collapse_reduction(
 }
 
 /// The successor of the loop's exit test that leaves the loop.
-fn normal_exit_of(f: &Function, exit: BlockId, body: &HashSet<BlockId>) -> Option<BlockId> {
+fn normal_exit_of(f: &Function, exit: BlockId, body: &FxHashSet<BlockId>) -> Option<BlockId> {
     match f.blocks[exit.idx()].term {
         Terminator::CondJump {
             if_true, if_false, ..
@@ -1122,7 +1122,7 @@ fn wire_epilogue(
     f: &mut Function,
     plan: &LoopPlan,
     iv: ValueId,
-    totals: &HashMap<ValueId, ValueId>,
+    totals: &FxHashMap<ValueId, ValueId>,
     tail: BlockId,
     epi: Epilogue,
     info: &dyn crate::v2::module::ModuleInfo,
@@ -1233,7 +1233,7 @@ fn wire_epilogue(
     // An accumulator enters the copy at the vector loop's collapsed total,
     // for the same reason the induction enters it at `vend`: the copy
     // continues the work rather than restarting it.
-    let acc_entry: HashMap<ValueId, ValueId> = totals
+    let acc_entry: FxHashMap<ValueId, ValueId> = totals
         .iter()
         .filter_map(|(phi, total)| vmap.get(phi).map(|copy| (*copy, *total)))
         .collect();
@@ -1291,7 +1291,7 @@ fn wire_epilogue(
 fn vector_operand(
     f: &mut Function,
     out: &mut Vec<Instr>,
-    widened: &mut HashMap<ValueId, ValueId>,
+    widened: &mut FxHashMap<ValueId, ValueId>,
     v: ValueId,
     vf: u16,
 ) -> ValueId {
@@ -1316,7 +1316,7 @@ fn vector_operand(
 /// Conservative on purpose. A value defined outside the loop is invariant; a
 /// constant materialized inside it is too, and those are common enough that
 /// refusing them would cost most real loops. Everything else varies.
-fn is_loop_invariant(f: &Function, body: &HashSet<BlockId>, v: ValueId) -> bool {
+fn is_loop_invariant(f: &Function, body: &FxHashSet<BlockId>, v: ValueId) -> bool {
     for (bi, blk) in f.blocks.iter().enumerate() {
         let inside = body.contains(&BlockId(bi as u32));
         if blk.phis.iter().any(|p| p.dst == v) {
@@ -1473,15 +1473,15 @@ fn clone_blocks(
     f: &mut Function,
     snap: &[Block],
     body: &[BlockId],
-) -> (HashMap<BlockId, BlockId>, HashMap<ValueId, ValueId>) {
+) -> (FxHashMap<BlockId, BlockId>, FxHashMap<ValueId, ValueId>) {
     let base = f.blocks.len();
-    let bmap: HashMap<BlockId, BlockId> = body
+    let bmap: FxHashMap<BlockId, BlockId> = body
         .iter()
         .enumerate()
         .map(|(i, &b)| (b, BlockId((base + i) as u32)))
         .collect();
 
-    let mut vmap: HashMap<ValueId, ValueId> = HashMap::new();
+    let mut vmap: FxHashMap<ValueId, ValueId> = FxHashMap::default();
     for &b in body {
         let defs: Vec<ValueId> = snap[b.idx()]
             .phis
@@ -1496,8 +1496,8 @@ fn clone_blocks(
         }
     }
 
-    let map_v = |v: ValueId, vmap: &HashMap<ValueId, ValueId>| *vmap.get(&v).unwrap_or(&v);
-    let map_b = |b: BlockId, bmap: &HashMap<BlockId, BlockId>| *bmap.get(&b).unwrap_or(&b);
+    let map_v = |v: ValueId, vmap: &FxHashMap<ValueId, ValueId>| *vmap.get(&v).unwrap_or(&v);
+    let map_b = |b: BlockId, bmap: &FxHashMap<BlockId, BlockId>| *bmap.get(&b).unwrap_or(&b);
 
     let mut cloned: Vec<Block> = Vec::with_capacity(body.len());
     for &b in body {

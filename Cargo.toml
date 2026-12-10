@@ -23,6 +23,8 @@ ash_macro ={ path = "crates/ash_macro" }
 once_cell = "1.20.2"
 byteorder = "1.5.0"
 clap = { version = "4", features = ["derive"] }
+# The hasher of the compiler's tables: their keys are ids from the program being compiled.
+rustc-hash = "2.1"
 
 
 # Generated native-call dispatch functions call native code directly.

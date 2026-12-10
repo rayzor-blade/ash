@@ -2,9 +2,9 @@
 
 mod common;
 
-use std::collections::HashMap;
 
 use air::v2::ir::{BinOp, CastKind, Instr};
+use air::v2::FxHashMap;
 use air::v2::passes::OptLevel;
 use air::v2::verify::verify;
 use ash_nair::eval::{Program, Val, run};
@@ -113,7 +113,7 @@ fn numeric_kernels_lower_verify_and_compute_what_the_source_means() {
         }
     )));
 
-    let functions: HashMap<usize, _> = done
+    let functions: FxHashMap<usize, _> = done
         .iter()
         .map(|l| (l.findex as usize, &l.function))
         .collect();

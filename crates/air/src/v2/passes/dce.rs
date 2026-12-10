@@ -2,6 +2,7 @@
 
 use super::{Pass, PassOptions, PassStats, compact_values};
 use crate::v2::ir::*;
+use crate::v2::{FxHashMap, FxHashSet};
 use anyhow::Result;
 
 /// Removes values that nothing reads and whose computation is unobservable.
@@ -50,18 +51,15 @@ impl Pass for DeadCodeElim {
             // zero — lowering builds exactly that when it carries a register
             // around a loop nobody reads. Mark phis reachable from a non-phi
             // use and delete the rest of the graph.
-            let mut incoming: std::collections::HashMap<ValueId, Vec<ValueId>> =
-                std::collections::HashMap::new();
+            let mut incoming: FxHashMap<ValueId, Vec<ValueId>> = FxHashMap::default();
             for blk in &f.blocks {
                 for p in &blk.phis {
                     incoming.insert(p.dst, p.incoming.iter().map(|&(_, v)| v).collect());
                 }
             }
-            let mut live: std::collections::HashSet<ValueId> = std::collections::HashSet::new();
+            let mut live: FxHashSet<ValueId> = FxHashSet::default();
             let mut work: Vec<ValueId> = Vec::new();
-            let seed = |v: ValueId,
-                        live: &mut std::collections::HashSet<ValueId>,
-                        work: &mut Vec<ValueId>| {
+            let seed = |v: ValueId, live: &mut FxHashSet<ValueId>, work: &mut Vec<ValueId>| {
                 if incoming.contains_key(&v) && live.insert(v) {
                     work.push(v);
                 }

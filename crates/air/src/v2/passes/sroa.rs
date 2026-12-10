@@ -7,8 +7,9 @@ use super::{
 use crate::v2::ModuleInfo;
 use crate::v2::analysis::CfgInfo;
 use crate::v2::ir::*;
+use crate::v2::{FxHashMap, FxHashSet};
 use anyhow::Result;
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Replaces allocations that never escape with SSA values for their fields.
 ///
@@ -139,10 +140,10 @@ impl Pass for ScalarReplacement<'_> {
 struct SlotAllocs<'m> {
     info: &'m dyn ModuleInfo,
     alloc_fun: usize,
-    sixteen: HashSet<ValueId>,
-    zero: HashSet<ValueId>,
+    sixteen: FxHashSet<ValueId>,
+    zero: FxHashSet<ValueId>,
     /// Every `Int` constant the function defines.
-    consts: HashMap<ValueId, i32>,
+    consts: FxHashMap<ValueId, i32>,
     scratch: SimdScratch,
 }
 
@@ -172,9 +173,9 @@ impl SlotAllocs<'_> {
 
 fn slot_allocs<'m>(f: &Function, info: &'m dyn ModuleInfo) -> Option<SlotAllocs<'m>> {
     let pool = |i: usize| info.int_value(i);
-    let mut sixteen = HashSet::new();
-    let mut zero = HashSet::new();
-    let mut consts = HashMap::new();
+    let mut sixteen = FxHashSet::default();
+    let mut zero = FxHashSet::default();
+    let mut consts = FxHashMap::default();
     for blk in &f.blocks {
         for ins in &blk.instrs {
             if let Instr::Int { dst, idx } = ins
@@ -287,7 +288,7 @@ struct Plan {
 }
 
 fn first_candidate(f: &Function, slots: Option<&SlotAllocs>) -> Option<Plan> {
-    let mut visited: HashSet<ValueId> = HashSet::new();
+    let mut visited: FxHashSet<ValueId> = FxHashSet::default();
     let index = Index::build(f);
     for (b, blk) in f.blocks.iter().enumerate() {
         for (k, ins) in blk.instrs.iter().enumerate() {
@@ -410,18 +411,18 @@ struct Web {
     /// Object phis as `(block, phi index, root)`.
     obj_phis: Vec<(usize, usize, usize)>,
     /// Root index for every alias.
-    root_of: HashMap<ValueId, usize>,
+    root_of: FxHashMap<ValueId, usize>,
     /// Defining block of each root.
     root_block: Vec<usize>,
     /// Accessor and alias-copy instructions, as `(block, index)`; removed
     /// by the rewrite.
-    touch: HashSet<(usize, usize)>,
+    touch: FxHashSet<(usize, usize)>,
     /// `VecOp`s reading or writing the slot; rewritten in place.
-    vec_touch: HashSet<(usize, usize)>,
+    vec_touch: FxHashSet<(usize, usize)>,
     /// `MemGet`/`MemSet` lane accesses of the slot, as
     /// `((block, instruction), lane type, lane)`; replaced by lane
     /// instructions.
-    lane_touch: HashMap<(usize, usize), (VecElem, u8)>,
+    lane_touch: FxHashMap<(usize, usize), (VecElem, u8)>,
     /// `(root, block)` of every touch, for the merge-shadow check.
     touch_at: Vec<(usize, usize)>,
     /// Blocks holding a definition of each `(root, field)` variable.
@@ -487,11 +488,11 @@ fn classify(
     let mut web = Web {
         sites: Vec::new(),
         obj_phis: Vec::new(),
-        root_of: HashMap::new(),
+        root_of: FxHashMap::default(),
         root_block: Vec::new(),
-        touch: HashSet::new(),
-        vec_touch: HashSet::new(),
-        lane_touch: HashMap::new(),
+        touch: FxHashSet::default(),
+        vec_touch: FxHashSet::default(),
+        lane_touch: FxHashMap::default(),
         touch_at: Vec::new(),
         def_blocks: BTreeMap::new(),
         field_ty: BTreeMap::new(),
@@ -546,7 +547,7 @@ fn classify(
             }
         }
     }
-    let root_idx: HashMap<ValueId, usize> =
+    let root_idx: FxHashMap<ValueId, usize> =
         root_ids.iter().enumerate().map(|(i, &v)| (v, i)).collect();
     for &v in &aliases {
         // Chase copy chains to a root; SSA has no copy cycles that avoid phis.
@@ -821,7 +822,7 @@ fn plan_for(
     alloc: ValueId,
     shape: Shape,
     slots: Option<&SlotAllocs>,
-    visited: &mut HashSet<ValueId>,
+    visited: &mut FxHashSet<ValueId>,
 ) -> Option<Plan> {
     if f.blocks[ablock.idx()].handler.is_some() {
         return None;
@@ -892,7 +893,7 @@ fn plan_for(
     // A field is demanded through a phi when something reads it via the phi's
     // own root, or a demanded phi downstream merges this one.
     let fields: Vec<usize> = web.field_ty.keys().copied().collect();
-    let mut demanded: HashSet<(usize, usize)> = HashSet::new();
+    let mut demanded: FxHashSet<(usize, usize)> = FxHashSet::default();
     for (b, blk) in f.blocks.iter().enumerate() {
         for (k, ins) in blk.instrs.iter().enumerate() {
             if !web.touch.contains(&(b, k)) {
@@ -975,7 +976,7 @@ fn plan_for(
         Idf,
     }
     let mut phi_fields: BTreeMap<usize, Vec<(usize, usize, Var)>> = BTreeMap::new();
-    let stitch_at: HashMap<(usize, usize, usize), usize> = web
+    let stitch_at: FxHashMap<(usize, usize, usize), usize> = web
         .obj_phis
         .iter()
         .enumerate()
@@ -983,8 +984,8 @@ fn plan_for(
         .collect();
     for (&(r, fd), defs) in &web.def_blocks {
         let mut work: Vec<usize> = defs.iter().copied().collect();
-        let mut placed: HashSet<usize> = HashSet::new();
-        let mut ever: HashSet<usize> = defs.iter().copied().collect();
+        let mut placed: FxHashSet<usize> = FxHashSet::default();
+        let mut ever: FxHashSet<usize> = defs.iter().copied().collect();
         // The stitch is a definition *at* the object phi's own block.
         if let Some(&i) = stitch_at.get(&(web.root_block[r], r, fd))
             && demanded.contains(&(r, fd))
@@ -1021,7 +1022,7 @@ fn plan_for(
     }
     slots.sort_unstable_by_key(|&(b, r, fd, _)| (b, r, fd));
     let base = f.values.len() as u32;
-    let phi_dst: HashMap<(usize, usize, usize), ValueId> = slots
+    let phi_dst: FxHashMap<(usize, usize, usize), ValueId> = slots
         .iter()
         .enumerate()
         .map(|(i, &(b, r, fd, _))| ((b, r, fd), ValueId(base + i as u32)))
@@ -1073,7 +1074,7 @@ fn plan_for(
     plan.remove.sort_unstable();
     plan.remove.dedup();
 
-    let site_at: HashMap<(usize, usize), (usize, Vec<ValueId>)> = web
+    let site_at: FxHashMap<(usize, usize), (usize, Vec<ValueId>)> = web
         .sites
         .iter()
         .map(|(b, k, r, init)| ((*b, *k), (*r, init.clone())))
@@ -1092,7 +1093,8 @@ fn plan_for(
     };
     let mut stacks: BTreeMap<(usize, usize), Vec<ValueId>> =
         vars.iter().map(|&k| (k, Vec::new())).collect();
-    let mut incoming: HashMap<(usize, usize, usize), Vec<(BlockId, ValueId)>> = HashMap::new();
+    let mut incoming: FxHashMap<(usize, usize, usize), Vec<(BlockId, ValueId)>> =
+        FxHashMap::default();
 
     enum Item {
         Visit(usize),
@@ -1370,7 +1372,7 @@ fn apply(f: &mut Function, plan: Plan) -> Result<()> {
 
     // `obj.a = obj.b` makes one read feed another field, so a replacement's
     // target may itself have been replaced.
-    let mut subst: HashMap<ValueId, ValueId> = HashMap::new();
+    let mut subst: FxHashMap<ValueId, ValueId> = FxHashMap::default();
     let is_param = param_values(f);
     let mut claims = RegClaims::build(f);
     for &(from, to) in &plan.rewrites {

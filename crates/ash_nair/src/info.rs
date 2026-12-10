@@ -4,12 +4,11 @@
 //! optimized with them directly: the inliner copies the lowered callees (`CalleeBody::Air`), and
 //! no bytecode is involved.
 
-use std::collections::{HashMap, HashSet};
-
 use air::v2::facts::{self, CallSummary, Summaries};
 use air::v2::ir::{Function, Instr, TypeRef};
 use air::v2::module::{CalleeBody, FunSig, ModuleInfo, NativeImport, TypeKind};
 use air::v2::passes::{OptLevel, PassManager, PassOptions, PassReport};
+use air::v2::{FxHashMap, FxHashSet};
 
 use crate::hl::HlType;
 use crate::lower::{Lowered, Module};
@@ -19,14 +18,14 @@ pub struct NairModule {
     floats: Vec<f64>,
     strings: Vec<String>,
     /// The text of the string constant each global holds.
-    constants: HashMap<usize, String>,
+    constants: FxHashMap<usize, String>,
     types: Vec<HlType>,
-    natives: HashMap<usize, NativeImport>,
-    callees: HashMap<usize, Function>,
-    sigs: HashMap<usize, FunSig>,
-    names: HashMap<usize, String>,
+    natives: FxHashMap<usize, NativeImport>,
+    callees: FxHashMap<usize, Function>,
+    sigs: FxHashMap<usize, FunSig>,
+    names: FxHashMap<usize, String>,
     /// The fields nothing in the function writes and nothing it runs can, by function.
-    immutable: HashMap<usize, HashSet<(TypeRef, usize)>>,
+    immutable: FxHashMap<usize, FxHashSet<(TypeRef, usize)>>,
     summaries: Summaries,
 }
 
@@ -34,7 +33,7 @@ impl NairModule {
     /// A snapshot of the module as lowered: the callees are the unoptimized bodies.
     pub fn new(module: &Module, lowered: &[Lowered]) -> NairModule {
         let types = module.types.table.types.clone();
-        let mut natives = HashMap::new();
+        let mut natives = FxHashMap::default();
         for n in &module.natives {
             if let HlType::Fun(args, ret) = &types[n.ty] {
                 let args = args.iter().map(|a| TypeRef(*a as u32)).collect();
@@ -51,7 +50,7 @@ impl NairModule {
             }
         }
         let immutable = immutable_by_function(module, lowered);
-        let mut callees: HashMap<usize, Function> = lowered
+        let mut callees: FxHashMap<usize, Function> = lowered
             .iter()
             .map(|l| {
                 (
@@ -72,7 +71,7 @@ impl NairModule {
         for f in callees.values_mut() {
             facts::attach_all(f, &summaries);
         }
-        let mut sigs = HashMap::new();
+        let mut sigs = FxHashMap::default();
         for l in lowered {
             if let HlType::Fun(args, ret) = &types[l.sig] {
                 sigs.insert(
@@ -120,7 +119,7 @@ impl NairModule {
 
     /// The fields that nothing in the function writes, and nothing it runs can, because they
     /// are written only while their object is built: by declaring class type and index.
-    pub fn immutable_fields_of(&self, findex: usize) -> Option<&HashSet<(TypeRef, usize)>> {
+    pub fn immutable_fields_of(&self, findex: usize) -> Option<&FxHashSet<(TypeRef, usize)>> {
         self.immutable.get(&findex)
     }
 
@@ -243,9 +242,9 @@ impl ModuleInfo for NairModule {
 fn immutable_by_function(
     module: &Module,
     lowered: &[Lowered],
-) -> HashMap<usize, HashSet<(TypeRef, usize)>> {
+) -> FxHashMap<usize, FxHashSet<(TypeRef, usize)>> {
     let tast = module.types.tast();
-    let mut by_class: HashMap<u32, Vec<(TypeRef, usize)>> = HashMap::new();
+    let mut by_class: FxHashMap<u32, Vec<(TypeRef, usize)>> = FxHashMap::default();
     for field in crate::immutable::immutable_fields(tast) {
         // a class no lowered code touches has no type to name
         if let Some(slot) = module.types.built_field_slot(field) {
@@ -256,7 +255,7 @@ fn immutable_by_function(
                 .push((TypeRef(slot.owner as u32), slot.index as usize));
         }
     }
-    let all: HashSet<(TypeRef, usize)> = by_class.values().flatten().copied().collect();
+    let all: FxHashSet<(TypeRef, usize)> = by_class.values().flatten().copied().collect();
     lowered
         .iter()
         .map(|l| {

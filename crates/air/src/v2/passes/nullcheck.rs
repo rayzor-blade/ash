@@ -1,10 +1,10 @@
 //! Dominance-based null-check elimination.
 
 use super::{DefSite, Pass, PassOptions, PassStats, compact_values, def_sites};
+use crate::v2::FxHashSet;
 use crate::v2::analysis::{CfgInfo, is_non_null_result};
 use crate::v2::ir::*;
 use anyhow::Result;
-use std::collections::HashSet;
 
 /// Removes `NullCheck`s whose operand is already known to be non-null.
 ///
@@ -160,7 +160,7 @@ impl Pass for NullCheckElim {
 
         // Scoped dominator-tree walk: facts established in a block are visible
         // in the blocks it dominates and nowhere else.
-        let mut known: HashSet<ValueId> = HashSet::new();
+        let mut known: FxHashSet<ValueId> = FxHashSet::default();
         let mut remove: Vec<(usize, usize)> = Vec::new();
         enum Item {
             Visit(usize),
@@ -215,7 +215,7 @@ impl Pass for NullCheckElim {
             return Ok(stats);
         }
         for b in 0..f.blocks.len() {
-            let drop: HashSet<usize> = remove
+            let drop: FxHashSet<usize> = remove
                 .iter()
                 .filter(|(bb, _)| *bb == b)
                 .map(|(_, k)| *k)

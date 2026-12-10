@@ -1000,7 +1000,7 @@ struct Fx<'a, P: Program> {
     /// The trap regions of the body, by handler block.
     traps: HashMap<usize, traps::TrapInfo>,
     /// Stores that need no barrier, by (block, instruction).
-    barrier_free: std::collections::HashSet<(usize, usize)>,
+    barrier_free: air::v2::FxHashSet<(usize, usize)>,
     /// Where `instr` is, for the analysis above.
     at: (usize, usize),
     called: Vec<usize>,

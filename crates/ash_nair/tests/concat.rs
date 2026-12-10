@@ -5,9 +5,9 @@
 
 mod common;
 
-use std::collections::HashMap;
 
 use air::v2::ir::{Function, Instr};
+use air::v2::FxHashMap;
 use air::v2::passes::OptLevel;
 use air::v2::verify::verify;
 use ash_nair::eval::{Heap, Program, Val, run_in};
@@ -90,7 +90,7 @@ fn strings_and_numbers_are_joined_by_the_stds_string_code() {
     let bytes_at = module.types.slot_in(string_ty, "bytes").expect("bytes").index as usize;
     let length_at = module.types.slot_in(string_ty, "length").expect("length").index as usize;
 
-    let check = |what: &str, functions: HashMap<usize, &Function>| {
+    let check = |what: &str, functions: FxHashMap<usize, &Function>| {
         let program = Program::new(functions, &module.ints, &module.floats, &module.types.table)
             .with_strings(&module.strings)
             .with_constants(&module.constants)

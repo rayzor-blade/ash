@@ -4,9 +4,9 @@ use super::{Pass, PassOptions, PassStats, compact_values};
 use crate::v2::ir::*;
 use crate::v2::module::ModuleInfo;
 use crate::v2::verify::verify;
+use crate::v2::{FxHashMap, FxHashSet};
 use anyhow::Result;
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, HashSet};
 
 /// Replaces a direct `Call` with the callee's body.
 ///
@@ -74,10 +74,10 @@ pub struct Inlining<'m> {
     info: &'m dyn ModuleInfo,
     /// Lowered callee bodies, so a callee inlined at several sites is lowered
     /// once. `None` records "asked, not inlinable".
-    cache: RefCell<HashMap<usize, Option<Function>>>,
+    cache: RefCell<FxHashMap<usize, Option<Function>>>,
     /// Whether a callee transitively reaches a stack-capture native. These
     /// functions must retain their physical frame; see the module guarantee.
-    stack_sensitive: RefCell<HashMap<usize, bool>>,
+    stack_sensitive: RefCell<FxHashMap<usize, bool>>,
     /// The function's instruction count before the first inline, recorded on
     /// the first `run`. One `Inlining` serves one function's pipeline, so this
     /// is the baseline [`GROWTH_LIMIT`] measures against — unlike the per-run
@@ -93,8 +93,8 @@ impl<'m> Inlining<'m> {
     pub fn new(info: &'m dyn ModuleInfo) -> Self {
         Inlining {
             info,
-            cache: RefCell::new(HashMap::new()),
-            stack_sensitive: RefCell::new(HashMap::new()),
+            cache: RefCell::new(FxHashMap::default()),
+            stack_sensitive: RefCell::new(FxHashMap::default()),
             original_size: Cell::new(None),
             self_expanded: Cell::new(0),
             tiny_over_cap: Cell::new(0),
@@ -117,10 +117,10 @@ impl<'m> Inlining<'m> {
     }
 
     fn is_stack_sensitive(&self, findex: usize) -> bool {
-        self.is_stack_sensitive_inner(findex, &mut HashSet::new())
+        self.is_stack_sensitive_inner(findex, &mut FxHashSet::default())
     }
 
-    fn is_stack_sensitive_inner(&self, findex: usize, visiting: &mut HashSet<usize>) -> bool {
+    fn is_stack_sensitive_inner(&self, findex: usize, visiting: &mut FxHashSet<usize>) -> bool {
         if let Some(known) = self.info.reads_call_stack(findex) {
             return known;
         }

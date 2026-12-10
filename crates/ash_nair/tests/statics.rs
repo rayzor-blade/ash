@@ -4,9 +4,9 @@
 
 mod common;
 
-use std::collections::HashMap;
 
 use air::v2::ir::{Function, Instr};
+use air::v2::FxHashMap;
 use air::v2::passes::OptLevel;
 use air::v2::verify::verify;
 use ash_nair::eval::{Heap, Program, Val, run_in};
@@ -74,7 +74,7 @@ fn static_variables_are_set_up_in_program_order_and_read_and_written_through_the
     assert!(reads_a_global("Config.scaled"));
     assert!(reads_a_global("Config.bump"));
 
-    let check = |what: &str, functions: HashMap<usize, &Function>| {
+    let check = |what: &str, functions: FxHashMap<usize, &Function>| {
         let program = Program::new(functions, &module.ints, &module.floats, &module.types.table);
         let mut heap = Heap::default();
         let findex = |name: &str| by_name(&done, name).findex as usize;

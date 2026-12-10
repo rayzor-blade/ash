@@ -4,9 +4,9 @@
 
 mod common;
 
-use std::collections::HashMap;
 
 use air::v2::ir::Function;
+use air::v2::FxHashMap;
 use air::v2::passes::OptLevel;
 use air::v2::verify::verify;
 use ash_nair::eval::{Heap, Program, Val, run_in};
@@ -50,7 +50,7 @@ fn a_program_lowers_whole_from_main_and_prints_what_it_should() {
     let length_at = module.types.slot_in(string_ty, "length").unwrap().index as usize;
 
     let expected = "fib 610\ncounter 10\nsum 13 of 4\nsqrt 1.5\n";
-    let check = |what: &str, functions: HashMap<usize, &Function>| {
+    let check = |what: &str, functions: FxHashMap<usize, &Function>| {
         let program = Program::new(functions, &module.ints, &module.floats, &module.types.table)
             .with_strings(&module.strings)
             .with_constants(&module.constants)

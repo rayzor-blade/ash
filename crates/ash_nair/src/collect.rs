@@ -9,8 +9,7 @@
 //! The result is a lower bound: a call the walk cannot resolve (through an interface, or a
 //! parameter that stays unbound) is not counted, and the erased copy still serves it.
 
-use std::collections::{HashMap, HashSet};
-
+use air::v2::{FxHashMap, FxHashSet};
 use ash_tast::Tast;
 use ash_tast::format::*;
 
@@ -28,12 +27,12 @@ pub struct Instance {
 pub struct Collector<'a> {
     pub types: Types<'a>,
     tast: Tast<'a>,
-    ctor_of: HashMap<u32, u32>,
+    ctor_of: FxHashMap<u32, u32>,
     /// Every instance found, with how many call sites use it.
-    pub found: HashMap<Instance, usize>,
+    pub found: FxHashMap<Instance, usize>,
     /// Classes instantiated with arguments, with how many `new` sites.
-    pub classes: HashMap<(u32, Vec<TyId>), usize>,
-    visited: HashSet<(u32, Vec<(u32, TyId)>)>,
+    pub classes: FxHashMap<(u32, Vec<TyId>), usize>,
+    visited: FxHashSet<(u32, Vec<(u32, TyId)>)>,
     work: Vec<(u32, Env)>,
     /// Instances left unresolved because a parameter stayed unbound or the type grew too deep.
     pub unresolved: usize,
@@ -44,7 +43,7 @@ const MAX_DEPTH: u32 = 6;
 
 impl<'a> Collector<'a> {
     pub fn new(tast: Tast<'a>) -> Collector<'a> {
-        let mut ctor_of = HashMap::new();
+        let mut ctor_of = FxHashMap::default();
         for (c, rec) in tast.classes().iter().enumerate() {
             let first = rec.fields_first.get();
             if rec.fields_count.get() > 0 {
@@ -61,9 +60,9 @@ impl<'a> Collector<'a> {
             types: Types::new(tast),
             tast,
             ctor_of,
-            found: HashMap::new(),
-            classes: HashMap::new(),
-            visited: HashSet::new(),
+            found: FxHashMap::default(),
+            classes: FxHashMap::default(),
+            visited: FxHashSet::default(),
             work: Vec::new(),
             unresolved: 0,
         }

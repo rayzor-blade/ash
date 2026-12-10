@@ -654,7 +654,7 @@ struct AirCodegen<'a, 'b> {
     f: &'a AirFunction,
     /// The stores that need no write barrier (`barrier_free_stores`), and
     /// whether the instruction being emitted is one.
-    barrier_free: std::collections::HashSet<(usize, usize)>,
+    barrier_free: air::v2::FxHashSet<(usize, usize)>,
     skip_barrier: bool,
     findex: usize,
     b: FunctionBuilder<'b>,

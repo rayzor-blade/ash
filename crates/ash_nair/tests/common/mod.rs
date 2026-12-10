@@ -2,6 +2,7 @@
 //! typed program. Set `ASH_HAXE_NATIVE` to that `haxe`; the tests skip without it.
 
 use std::path::{Path, PathBuf};
+use air::v2::FxHashSet;
 use std::process::Command;
 
 pub fn tast_crate() -> PathBuf {
@@ -71,7 +72,7 @@ pub fn loads_in_loops(f: &air::v2::ir::Function) -> usize {
     use air::v2::ir::Instr;
     let cfg = CfgInfo::build(f);
     let forest = LoopForest::analyze(f, &cfg);
-    let mut in_loop = std::collections::HashSet::new();
+    let mut in_loop = FxHashSet::default();
     for l in forest.innermost_first() {
         in_loop.extend(forest.get(l).blocks.iter().copied());
     }

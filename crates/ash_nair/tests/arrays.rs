@@ -5,9 +5,9 @@
 
 mod common;
 
-use std::collections::HashMap;
 
 use air::v2::ir::{Function, Instr};
+use air::v2::FxHashMap;
 use air::v2::passes::OptLevel;
 use air::v2::verify::verify;
 use ash_nair::eval::{Heap, Program, Val, run_in};
@@ -78,7 +78,7 @@ fn array_reads_and_length_lower_inline_and_read_what_the_source_means() {
     let ints = array_class("hl.types.ArrayBytes_Int");
     let floats = array_class("hl.types.ArrayBytes_Float");
 
-    let check = |functions: HashMap<usize, &Function>| {
+    let check = |functions: FxHashMap<usize, &Function>| {
         let program = Program::new(functions, &module.ints, &module.floats, &module.types.table);
         let mut heap = Heap::default();
         let int_array = |heap: &mut Heap, xs: &[i32]| {

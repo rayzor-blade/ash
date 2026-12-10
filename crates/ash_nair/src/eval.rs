@@ -5,8 +5,7 @@
 //! is to say what a lowered function computes, so a test can compare that with what the Haxe
 //! source means without going through an engine.
 
-use std::collections::HashMap;
-
+use air::v2::FxHashMap;
 use air::v2::ir::*;
 
 use crate::hl::{HlType, ObjIx, TypeTable};
@@ -34,13 +33,13 @@ pub enum Val {
 
 /// The functions that can be called, and the constant pools they index.
 pub struct Program<'a> {
-    pub functions: HashMap<usize, &'a Function>,
+    pub functions: FxHashMap<usize, &'a Function>,
     pub ints: &'a [i32],
     pub floats: &'a [f64],
     /// The fields a new object of each type starts with, by type index: see [`layouts`].
-    pub layouts: HashMap<usize, Vec<Val>>,
+    pub layouts: FxHashMap<usize, Vec<Val>>,
     /// The function each virtual slot of each object type runs, by type index.
-    pub vtables: HashMap<usize, Vec<u32>>,
+    pub vtables: FxHashMap<usize, Vec<u32>>,
     /// The type table's types, so an access can ask what it reads.
     pub types: Vec<HlType>,
     /// The string constants; see [`Program::with_strings`].
@@ -50,7 +49,7 @@ pub struct Program<'a> {
     pub constants: Vec<(usize, usize)>,
     /// The native functions the interpreter runs itself, by function index; see
     /// [`Program::with_natives`].
-    pub natives: HashMap<usize, String>,
+    pub natives: FxHashMap<usize, String>,
     /// The fields of each structure type, by structure.
     pub virts: Vec<Vec<(String, usize)>>,
     /// The enum types, by enum.
@@ -59,7 +58,7 @@ pub struct Program<'a> {
 
 impl<'a> Program<'a> {
     pub fn new(
-        functions: HashMap<usize, &'a Function>,
+        functions: FxHashMap<usize, &'a Function>,
         ints: &'a [i32],
         floats: &'a [f64],
         table: &TypeTable,
@@ -82,7 +81,7 @@ impl<'a> Program<'a> {
             types: table.types.clone(),
             strings: Vec::new(),
             constants: Vec::new(),
-            natives: HashMap::new(),
+            natives: FxHashMap::default(),
             virts: table.virts.clone(),
             enums: table.enums.clone(),
         }
@@ -118,7 +117,7 @@ impl<'a> Program<'a> {
 
 /// The fields a new object of each object type holds, the superclass's first, as the runtime
 /// zeroes them.
-pub fn layouts(table: &TypeTable) -> HashMap<usize, Vec<Val>> {
+pub fn layouts(table: &TypeTable) -> FxHashMap<usize, Vec<Val>> {
     fn fill(table: &TypeTable, o: ObjIx, out: &mut Vec<Val>) {
         let obj = &table.objs[o];
         if let Some(sup) = obj.super_
@@ -135,7 +134,7 @@ pub fn layouts(table: &TypeTable) -> HashMap<usize, Vec<Val>> {
             });
         }
     }
-    let mut out = HashMap::new();
+    let mut out = FxHashMap::default();
     let zero = |ty: usize| match table.types[ty] {
         HlType::I32 => Val::I(0),
         HlType::F64 => Val::F(0.0),
@@ -151,7 +150,10 @@ pub fn layouts(table: &TypeTable) -> HashMap<usize, Vec<Val>> {
             }
             // a structure holds its fields in the order of its sorted names
             HlType::Virtual(v) => {
-                out.insert(ix, table.virts[*v].iter().map(|(_, ty)| zero(*ty)).collect());
+                out.insert(
+                    ix,
+                    table.virts[*v].iter().map(|(_, ty)| zero(*ty)).collect(),
+                );
             }
             _ => {}
         }
@@ -173,7 +175,7 @@ pub struct Heap {
     /// The function of each closure, and the value it is bound to.
     closures: Vec<(usize, Option<Val>)>,
     /// The fields set by name on dynamic objects, by object and string index.
-    dynamic: HashMap<(usize, usize), Val>,
+    dynamic: FxHashMap<(usize, usize), Val>,
     /// What the program printed with `sys_print`.
     pub output: String,
     /// The `String` type and where its bytes and length are, once [`Heap::init_constants`] knows.
@@ -212,7 +214,10 @@ impl Heap {
     ) -> Result<(), String> {
         self.string = Some((ty, bytes, length));
         for (global, text) in &p.constants {
-            let text = p.strings.get(*text).ok_or("a constant outside the string pool")?;
+            let text = p
+                .strings
+                .get(*text)
+                .ok_or("a constant outside the string pool")?;
             let buf = self.bytes(
                 text.encode_utf16()
                     .chain(std::iter::once(0))
@@ -306,7 +311,16 @@ fn call(
                 let n = usize::try_from(*n).map_err(|_| "a negative size")?;
                 Ok(heap.bytes(vec![0; n]))
             }
-            ("bytes_blit", [Val::Mem(dst), Val::I(dpos), Val::Mem(src), Val::I(spos), Val::I(n)]) => {
+            (
+                "bytes_blit",
+                [
+                    Val::Mem(dst),
+                    Val::I(dpos),
+                    Val::Mem(src),
+                    Val::I(spos),
+                    Val::I(n),
+                ],
+            ) => {
                 let (dpos, spos, n) = (*dpos as usize, *spos as usize, *n as usize);
                 let from = heap.memory[*src]
                     .get(spos..spos + n)
@@ -325,8 +339,9 @@ fn call(
                     Val::B(x) => x.to_string(),
                     Val::Void => "null".to_owned(),
                     Val::Obj(h) => {
-                        let (ty, bytes, length) =
-                            heap.string.ok_or("value_to_string before the string type is known")?;
+                        let (ty, bytes, length) = heap
+                            .string
+                            .ok_or("value_to_string before the string type is known")?;
                         if heap.objects[h].0 != ty {
                             return Err("value_to_string of an object that is not a string".into());
                         }
@@ -366,7 +381,16 @@ fn call(
             }
             ("math_sqrt", [Val::F(x)]) => Ok(Val::F(x.sqrt())),
             ("math_isnan", [Val::F(x)]) => Ok(Val::B(x.is_nan())),
-            ("array_blit", [Val::Arr(dst), Val::I(dpos), Val::Arr(src), Val::I(spos), Val::I(n)]) => {
+            (
+                "array_blit",
+                [
+                    Val::Arr(dst),
+                    Val::I(dpos),
+                    Val::Arr(src),
+                    Val::I(spos),
+                    Val::I(n),
+                ],
+            ) => {
                 let (dpos, spos, n) = (*dpos as usize, *spos as usize, *n as usize);
                 let from = heap.arrays[*src]
                     .get(spos..spos + n)
@@ -809,7 +833,8 @@ fn call(
                     let Val::Obj(h) = get(&vals, *obj)? else {
                         return Err("a field read on something that is not an object".into());
                     };
-                    vals[dst.idx()] = Some(heap.dynamic.get(&(h, *field)).copied().unwrap_or(Val::Void));
+                    vals[dst.idx()] =
+                        Some(heap.dynamic.get(&(h, *field)).copied().unwrap_or(Val::Void));
                 }
                 Instr::Unref { dst, src } => {
                     let Val::Ref(at) = get(&vals, *src)? else {

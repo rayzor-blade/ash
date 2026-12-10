@@ -8,7 +8,8 @@
 //! one construct that holds them all, shared with a closure made inside this one when that
 //! closure takes nothing the environment lacks.
 
-use std::collections::{BTreeSet, HashSet};
+use air::v2::FxHashSet;
+use std::collections::BTreeSet;
 
 use air::v2::ir::*;
 use ash_tast::Tast;
@@ -52,13 +53,13 @@ impl Captures {
 /// The captured locals the function `func` uses and does not declare, which includes those its
 /// own function expressions use, by local id.
 fn free_captures(tast: Tast, func: u32) -> Vec<Var> {
-    let mut declared = HashSet::new();
+    let mut declared = FxHashSet::default();
     let mut used = BTreeSet::new();
     walk_function(tast, func, &mut declared, &mut used);
     used.into_iter().filter(|v| !declared.contains(v)).collect()
 }
 
-fn walk_function(tast: Tast, func: u32, declared: &mut HashSet<Var>, used: &mut BTreeSet<Var>) {
+fn walk_function(tast: Tast, func: u32, declared: &mut FxHashSet<Var>, used: &mut BTreeSet<Var>) {
     let rec = tast.funcs()[func as usize];
     for p in tast.func_params(&rec) {
         declared.insert(p.local.get());
@@ -71,7 +72,7 @@ fn walk_function(tast: Tast, func: u32, declared: &mut HashSet<Var>, used: &mut 
     }
 }
 
-fn walk(tast: Tast, node: u32, declared: &mut HashSet<Var>, used: &mut BTreeSet<Var>) {
+fn walk(tast: Tast, node: u32, declared: &mut FxHashSet<Var>, used: &mut BTreeSet<Var>) {
     let n = *tast.node(node);
     match n.kind {
         node_kind::LOCAL => {

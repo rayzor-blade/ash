@@ -5,9 +5,9 @@
 
 mod common;
 
-use std::collections::HashMap;
 
 use air::v2::ir::{Function, Instr};
+use air::v2::FxHashMap;
 use air::v2::passes::OptLevel;
 use air::v2::verify::verify;
 use ash_nair::eval::{Heap, Program, Val, run_in};
@@ -133,7 +133,7 @@ fn object_arrays_are_read_written_and_built() {
     let floats_length_at = at(floats_ty, "length");
     let (ints_length_at, ints_bytes_at) = (at(ints_ty, "length"), at(ints_ty, "bytes"));
 
-    let run = |what: &str, functions: HashMap<usize, &Function>| {
+    let run = |what: &str, functions: FxHashMap<usize, &Function>| {
         let program = Program::new(functions, &module.ints, &module.floats, &module.types.table)
             .with_strings(&module.strings)
             .with_constants(&module.constants)

@@ -6,7 +6,9 @@ use crate::v2::module::ModuleInfo;
 use crate::v2::verify::verify;
 use crate::v2::{FxHashMap, FxHashSet};
 use anyhow::Result;
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
+use std::rc::Rc;
+use std::sync::OnceLock;
 
 /// Replaces a direct `Call` with the callee's body.
 ///
@@ -74,7 +76,7 @@ pub struct Inlining<'m> {
     info: &'m dyn ModuleInfo,
     /// Lowered callee bodies, so a callee inlined at several sites is lowered
     /// once. `None` records "asked, not inlinable".
-    cache: RefCell<FxHashMap<usize, Option<Function>>>,
+    cache: RefCell<FxHashMap<usize, Option<Rc<Function>>>>,
     /// Whether a callee transitively reaches a stack-capture native. These
     /// functions must retain their physical frame; see the module guarantee.
     stack_sensitive: RefCell<FxHashMap<usize, bool>>,
@@ -103,7 +105,7 @@ impl<'m> Inlining<'m> {
 
     /// The lowered, verified body of `findex`, or `None` when the embedder has
     /// none or it does not survive verification.
-    fn body(&self, findex: usize) -> Option<Function> {
+    fn body(&self, findex: usize) -> Option<Rc<Function>> {
         if let Some(hit) = self.cache.borrow().get(&findex) {
             return hit.clone();
         }
@@ -111,7 +113,8 @@ impl<'m> Inlining<'m> {
             .info
             .callee(findex)
             .and_then(|b| b.into_function(findex, self.info).ok())
-            .filter(|g| verify(g).is_ok() && !g.blocks.is_empty());
+            .filter(|g| verify(g).is_ok() && !g.blocks.is_empty())
+            .map(Rc::new);
         self.cache.borrow_mut().insert(findex, lowered.clone());
         lowered
     }
@@ -198,16 +201,19 @@ impl Pass for Inlining<'_> {
 
     fn run(&self, f: &mut Function, opts: &PassOptions) -> Result<PassStats> {
         let mut stats = PassStats::default();
+        let mut size = instr_count(f);
         if self.original_size.get().is_none() {
-            self.original_size.set(Some(instr_count(f)));
+            self.original_size.set(Some(size));
         }
         // How many inlines deep each block already is, within this run.
         let mut depth: Vec<usize> = vec![0; f.blocks.len()];
+        // Blocks before this one hold only refused sites. A refusal stands for the rest of the
+        // run: the caller only grows and the budgets only fill, so the scan never goes back.
+        let mut scan_from = 0;
         for _ in 0..MAX_SITES {
-            let Some((b, k, g)) = self.pick(f, opts, &depth) else {
+            let Some((b, k, g)) = self.pick(f, opts, &depth, scan_from, size) else {
                 break;
             };
-            let before = instr_count(f);
             let first_new = f.blocks.len();
             let body_blocks = g.blocks.len();
             let site_depth = depth[b.idx()];
@@ -219,8 +225,12 @@ impl Pass for Inlining<'_> {
                 *d = site_depth + 1;
             }
             compact_values(f)?;
+            let after = instr_count(f);
             stats.inlined += 1;
-            stats.added += instr_count(f).saturating_sub(before);
+            stats.added += after.saturating_sub(size);
+            size = after;
+            // The call's block now ends at the call; what followed it is in a block past the end.
+            scan_from = b.idx() + 1;
         }
         Ok(stats)
     }
@@ -246,15 +256,17 @@ fn instr_count(f: &Function) -> usize {
 }
 
 impl Inlining<'_> {
-    /// The next call site worth inlining, with the callee body to use.
+    /// The next call site worth inlining at or after block `from`, with the callee body to use.
+    /// `caller_size` is `instr_count(f)`.
     fn pick(
         &self,
         f: &Function,
         opts: &PassOptions,
         depth: &[usize],
-    ) -> Option<(BlockId, usize, Function)> {
-        let caller_size = instr_count(f);
-        for (b, blk) in f.blocks.iter().enumerate() {
+        from: usize,
+        caller_size: usize,
+    ) -> Option<(BlockId, usize, Rc<Function>)> {
+        for (b, blk) in f.blocks.iter().enumerate().skip(from) {
             // A handler covering the call site would gain the inlined blocks
             // as exceptional predecessors.
             if blk.handler.is_some() || depth[b] >= opts.inline_max_depth {
@@ -303,8 +315,9 @@ impl Inlining<'_> {
                     && size <= TINY_CALLEE
                     && self.tiny_over_cap.get() < TINY_OVER_CAP_SITES;
                 let site_cap = if tiny { usize::MAX } else { cap };
-                if let Some(why) = fits_reason(f, &g, *dst, args, opts, caller_size, site_cap) {
-                    if std::env::var("ASH_INLINE_WHY").is_ok() {
+                if let Some(why) = fits_reason(f, &g, *dst, args, opts, caller_size, size, site_cap)
+                {
+                    if explain_refusals() {
                         eprintln!(
                             "[inline-why] caller={:?} callee={fun} refused: {why}",
                             f.findex
@@ -323,6 +336,12 @@ impl Inlining<'_> {
         }
         None
     }
+}
+
+/// `ASH_INLINE_WHY` set: print each refusal to stderr. Read once; safe to leave on.
+fn explain_refusals() -> bool {
+    static WHY: OnceLock<bool> = OnceLock::new();
+    *WHY.get_or_init(|| std::env::var("ASH_INLINE_WHY").is_ok())
 }
 
 /// True when `g` contains a direct call to `findex`.
@@ -374,7 +393,8 @@ fn is_nullable(g: &Function, v: ValueId) -> bool {
 /// Why the inline is refused, or `None` when it fits. `ASH_INLINE_WHY=1`
 /// prints these from `pick` — refusals were silent, and a 6-instruction
 /// constructor quietly surviving O3 is what keeps SROA from erasing an
-/// allocation-bound benchmark's allocations.
+/// allocation-bound benchmark's allocations. `size` is `instr_count(g)`.
+#[allow(clippy::too_many_arguments)]
 fn fits_reason(
     f: &Function,
     g: &Function,
@@ -382,9 +402,9 @@ fn fits_reason(
     args: &[ValueId],
     opts: &PassOptions,
     caller_size: usize,
+    size: usize,
     size_cap: usize,
 ) -> Option<&'static str> {
-    let size = instr_count(g);
     if size > opts.inline_max_callee {
         return Some("callee over budget");
     }
@@ -526,6 +546,7 @@ fn inline_at(f: &mut Function, b: BlockId, k: usize, g: &Function) -> Result<()>
 
     // ---- callee blocks ----------------------------------------------------
     let mut ret_sites: Vec<(BlockId, ValueId)> = Vec::new();
+    let counts = OnceCell::new();
     let mut blocks: Vec<Block> = Vec::with_capacity(g.blocks.len());
     for (gb, gblk) in g.blocks.iter().enumerate() {
         let phis = gblk
@@ -557,7 +578,7 @@ fn inline_at(f: &mut Function, b: BlockId, k: usize, g: &Function) -> Result<()>
                     // name, and the callee's own semantics say that value is
                     // the frame default.
                     None => {
-                        if g.use_counts()[pv.idx()] > 0 {
+                        if counts.get_or_init(|| g.use_counts())[pv.idx()] > 0 {
                             instrs.push(Instr::Null { dst: map_val(*pv) });
                         }
                     }
@@ -595,8 +616,6 @@ fn inline_at(f: &mut Function, b: BlockId, k: usize, g: &Function) -> Result<()>
     }
 
     // ---- continuation ------------------------------------------------------
-    let tail: Vec<Instr> = f.blocks[b.idx()].instrs.split_off(k + 1);
-    f.blocks[b.idx()].instrs.pop(); // the Call itself
     let old_term = std::mem::replace(
         &mut f.blocks[b.idx()].term,
         Terminator::Jump {
@@ -614,14 +633,15 @@ fn inline_at(f: &mut Function, b: BlockId, k: usize, g: &Function) -> Result<()>
         (
             vec![Phi {
                 dst: pv,
-                incoming: ret_sites.clone(),
+                incoming: ret_sites,
             }],
             pv,
         )
     };
     // Back in the caller's code: the marker in force at the call again, so
     // what follows the inlined region is not attributed to the callee.
-    let mut cont_instrs = Vec::with_capacity(tail.len() + 2);
+    let call_block = &mut f.blocks[b.idx()].instrs;
+    let mut cont_instrs = Vec::with_capacity(call_block.len() - k + 1);
     if let Some((file, line, site)) = call_pos {
         cont_instrs.push(Instr::Pos { file, line, site });
     }
@@ -629,7 +649,8 @@ fn inline_at(f: &mut Function, b: BlockId, k: usize, g: &Function) -> Result<()>
         dst,
         src: ret_value,
     });
-    cont_instrs.extend(tail);
+    cont_instrs.extend(call_block.drain(k + 1..));
+    call_block.pop(); // the Call itself
 
     // Successors of the original terminator now see the continuation, not the
     // block the call was in.

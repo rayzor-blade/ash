@@ -8547,6 +8547,7 @@ fn a_nullable_int_that_is_also_returned_is_left_boxed() {
 
 mod call_summaries;
 mod cfg_info;
+mod inline_scan;
 mod liveness;
 
 // ---------------------------------------------------------------------------

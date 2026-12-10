@@ -56,10 +56,10 @@ impl Layout {
         let Some(block) = f.blocks.get(header.idx()) else {
             bail!("invalid re-tier header")
         };
-        let mut values: BTreeSet<ValueId> = liveness.live_in(header).clone();
+        let mut values = liveness.live_in(header).clone();
         values.extend(block.phis.iter().map(|phi| phi.dst));
         let mut slots = Vec::new();
-        for v in values {
+        for v in &values {
             let data = &f.values[v.idx()];
             if data.lanes > 1 {
                 bail!("re-tier snapshot needs vector v{}", v.0);
@@ -224,7 +224,7 @@ mod tests {
         let live = Liveness::analyze(&air.ir, &CfgInfo::build(&air.ir));
         assert!(!live.live_in(header).is_empty());
         assert!(!air.ir.blocks[header.idx()].phis.is_empty());
-        for &v in live.live_in(header) {
+        for v in live.live_in(header) {
             assert!(layout.slots.iter().any(|s| s.input == Input::Value(v)));
         }
         for phi in &air.ir.blocks[header.idx()].phis {

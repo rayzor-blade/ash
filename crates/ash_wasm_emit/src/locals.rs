@@ -12,7 +12,6 @@
 use air::v2::analysis::CfgInfo;
 use air::v2::ir::{BlockId, Function, ValueId};
 use air::v2::liveness::Liveness;
-use std::collections::BTreeSet;
 use wasm_encoder::ValType;
 
 use crate::Ty;
@@ -48,20 +47,20 @@ pub fn assign(
         }
     };
     for (bi, blk) in f.blocks.iter().enumerate() {
-        let mut now: BTreeSet<ValueId> = live.live_out(BlockId(bi as u32)).clone();
+        let mut now = live.live_out(BlockId(bi as u32)).clone();
         now.extend(blk.term.uses());
         for ins in blk.instrs.iter().rev() {
             if let Some(d) = ins.dst() {
-                for &l in &now {
+                for l in &now {
                     edge(d, l);
                 }
-                now.remove(&d);
+                now.remove(d);
             }
             now.extend(ins.uses());
         }
         let phis: Vec<ValueId> = blk.phis.iter().map(|p| p.dst).collect();
         for (i, &d) in phis.iter().enumerate() {
-            for &l in &now {
+            for l in &now {
                 edge(d, l);
             }
             for &other in &phis[i + 1..] {
@@ -157,24 +156,24 @@ pub fn rooted(
         }
     };
     for (bi, blk) in f.blocks.iter().enumerate() {
-        let mut now: BTreeSet<ValueId> = live.live_out(BlockId(bi as u32)).clone();
+        let mut now = live.live_out(BlockId(bi as u32)).clone();
         now.extend(blk.term.uses());
         for ins in blk.instrs.iter().rev() {
             let dst = ins.dst();
             if may_collect(ins) {
-                for &v in &now {
+                for v in &now {
                     if Some(v) != dst {
                         mark(v, &mut out);
                     }
                 }
             }
             if let Some(d) = dst {
-                now.remove(&d);
+                now.remove(d);
             }
             now.extend(ins.uses());
         }
         if polls && loop_header[bi] {
-            for &v in live.live_in(BlockId(bi as u32)) {
+            for v in live.live_in(BlockId(bi as u32)) {
                 mark(v, &mut out);
             }
             for p in &blk.phis {

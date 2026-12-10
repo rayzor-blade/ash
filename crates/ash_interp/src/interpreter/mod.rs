@@ -4394,7 +4394,7 @@ impl HLInterpreter {
         // read before defining it.
         let slot_of_reg: Option<Vec<u32>> = ssa.map(|(prep, header_block, from)| {
             let mut slots = vec![u32::MAX; regs.len()];
-            for &v in prep
+            for v in prep
                 .liveness()
                 .live_in(air::v2::ir::BlockId(header_block as u32))
             {

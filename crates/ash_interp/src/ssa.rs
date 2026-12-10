@@ -181,7 +181,7 @@ impl Prepared {
     }
 
     fn build_kills(&self, bc: &DecodedBytecode) -> Kills {
-        use std::collections::BTreeSet;
+        use air::v2::liveness::LiveSet;
 
         let ir = self.ir();
         let nb = ir.blocks.len();
@@ -212,7 +212,7 @@ impl Prepared {
                 let mut out: Vec<Vec<u32>> = vec![Vec::new(); blk.instrs.len()];
                 for (i, ins) in blk.instrs.iter().enumerate().rev() {
                     if let Some(d) = ins.dst()
-                        && !live.remove(&d)
+                        && !live.remove(d)
                         && clearable(d)
                     {
                         out[i].push(d.0);
@@ -229,24 +229,24 @@ impl Prepared {
 
         // Forward, over what is dead but still in its slot. A definition puts
         // a fresh value in the slot, so it leaves the set; a call clears it.
-        let walk = |b: usize, entry: &BTreeSet<u32>| -> (BTreeSet<u32>, Vec<Kill>) {
+        let walk = |b: usize, entry: &LiveSet, want_kills: bool| -> (LiveSet, Vec<Kill>) {
             let blk = &ir.blocks[b];
             let mut stale = entry.clone();
             for phi in &blk.phis {
-                stale.remove(&phi.dst.0);
+                stale.remove(phi.dst);
             }
             let mut kills = Vec::new();
             for (i, ins) in blk.instrs.iter().enumerate() {
                 if let Some(d) = ins.dst() {
-                    stale.remove(&d.0);
+                    stale.remove(d);
                 }
-                stale.extend(dying[b][i].iter().copied());
+                stale.extend(dying[b][i].iter().map(|&v| air::v2::ValueId(v)));
                 if matches!(
                     ins,
                     Instr::Call { .. } | Instr::CallMethod { .. } | Instr::CallClosure { .. }
                 ) {
-                    if !stale.is_empty() {
-                        kills.push((i as u32, stale.iter().copied().collect()));
+                    if want_kills && !stale.is_empty() {
+                        kills.push((i as u32, stale.iter().map(|v| v.0).collect()));
                     }
                     stale.clear();
                 }
@@ -264,29 +264,32 @@ impl Prepared {
                     .map(|s| {
                         let into = liveness.live_in(*s);
                         out.iter()
-                            .filter(|v| !into.contains(v) && clearable(**v))
+                            .filter(|&v| !into.contains(v) && clearable(v))
                             .map(|v| v.0)
                             .collect()
                     })
                     .collect()
             })
             .collect();
-        let mut stale_in: Vec<BTreeSet<u32>> = vec![BTreeSet::new(); nb];
+        let mut stale_in: Vec<LiveSet> = vec![LiveSet::new(ir.values.len()); nb];
         let mut changed = true;
         while changed {
             changed = false;
             for b in 0..nb {
-                let (out, _) = walk(b, &stale_in[b]);
+                let (out, _) = walk(b, &stale_in[b], false);
                 for (k, s) in cfg.succs[b].iter().enumerate() {
                     let into = &mut stale_in[s.idx()];
-                    for &v in out.iter().chain(&on_edge[b][k]) {
+                    for v in out
+                        .iter()
+                        .chain(on_edge[b][k].iter().map(|&v| air::v2::ValueId(v)))
+                    {
                         changed |= into.insert(v);
                     }
                 }
             }
         }
         (0..nb)
-            .map(|b| walk(b, &stale_in[b]).1.into_boxed_slice())
+            .map(|b| walk(b, &stale_in[b], true).1.into_boxed_slice())
             .collect()
     }
 

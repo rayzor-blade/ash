@@ -253,7 +253,7 @@ impl Pass for RedundantGuardElim<'_> {
         if !has_repeated_comparison(f) {
             return Ok(stats);
         }
-        let cfg = CfgInfo::build(f);
+        let cfg = CfgInfo::shared(f);
         let defs = def_sites(f);
         let anchors = guard_anchors(f, &cfg, &defs);
         if anchors.is_empty() {

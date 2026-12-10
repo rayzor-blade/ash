@@ -447,6 +447,14 @@ impl<'m> PassManager<'m> {
     /// Run the pipeline until no pass reports a change, capped by
     /// [`PassOptions::max_rounds`].
     pub fn run(&self, f: &mut Function) -> Result<PassReport> {
+        // The graph the passes shared is of no use once the function is done.
+        struct ForgetShared;
+        impl Drop for ForgetShared {
+            fn drop(&mut self) {
+                CfgInfo::forget_shared();
+            }
+        }
+        let _forget = ForgetShared;
         let mut report = PassReport {
             rounds: 0,
             per_pass: self

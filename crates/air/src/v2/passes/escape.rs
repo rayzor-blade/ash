@@ -64,7 +64,7 @@ pub struct AllocEscapeInfo {
 
 /// Analyze every `New` in `l` for whether its result outlives one iteration.
 pub fn analyze_alloc_escapes(f: &Function, forest: &LoopForest, l: LoopId) -> Vec<AllocEscapeInfo> {
-    let cfg = CfgInfo::build(f);
+    let cfg = CfgInfo::shared(f);
     let lp = forest.get(l);
     let in_loop: FxHashSet<BlockId> = (0..f.blocks.len())
         .map(|i| BlockId(i as u32))
@@ -219,7 +219,7 @@ pub fn hoistable_allocs(f: &Function, forest: &LoopForest, l: LoopId) -> Vec<(Bl
 
 /// Per-loop counts, for reporting how much of a program this can reach.
 pub fn summarize(f: &Function) -> FxHashMap<&'static str, usize> {
-    let cfg = CfgInfo::build(f);
+    let cfg = CfgInfo::shared(f);
     let forest = LoopForest::analyze(f, &cfg);
     let mut counts: FxHashMap<&'static str, usize> = FxHashMap::default();
     for l in forest.innermost_first() {

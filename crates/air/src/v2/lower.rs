@@ -1745,11 +1745,30 @@ fn op_may_throw(op: &Opcode) -> bool {
     )
 }
 
-/// Build a dominator tree over a raw successor-list CFG by adapting it to the
-/// v1 [`crate::cfg::CFG`] shape (dominance only reads successors/preds).
+/// Build a dominator tree, with frontiers, over a raw successor-list CFG.
 pub(crate) fn build_domtree_from_succs(succs: &[Vec<usize>]) -> DominatorTree {
-    let n = succs.len();
-    let mut preds: Vec<Vec<usize>> = vec![vec![]; n];
+    struct Raw<'a> {
+        succs: &'a [Vec<usize>],
+        preds: Vec<Vec<usize>>,
+    }
+    impl crate::dominance::Edges for Raw<'_> {
+        fn len(&self) -> usize {
+            self.succs.len()
+        }
+        fn successor_count(&self, b: usize) -> usize {
+            self.succs[b].len()
+        }
+        fn successor(&self, b: usize, i: usize) -> usize {
+            self.succs[b][i]
+        }
+        fn predecessor_count(&self, b: usize) -> usize {
+            self.preds[b].len()
+        }
+        fn predecessor(&self, b: usize, i: usize) -> usize {
+            self.preds[b][i]
+        }
+    }
+    let mut preds: Vec<Vec<usize>> = vec![vec![]; succs.len()];
     for (b, ss) in succs.iter().enumerate() {
         for &s in ss {
             if !preds[s].contains(&b) {
@@ -1757,18 +1776,5 @@ pub(crate) fn build_domtree_from_succs(succs: &[Vec<usize>]) -> DominatorTree {
             }
         }
     }
-    let blocks = (0..n)
-        .map(|id| crate::cfg::BasicBlock {
-            id,
-            start: 0,
-            end: 0,
-            successors: succs[id].clone(),
-            predecessors: preds[id].clone(),
-        })
-        .collect();
-    let cfg = crate::cfg::CFG {
-        blocks,
-        block_of: vec![],
-    };
-    DominatorTree::build(&cfg)
+    DominatorTree::build_over(&Raw { succs, preds }, true)
 }

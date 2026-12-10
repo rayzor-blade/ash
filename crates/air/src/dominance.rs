@@ -1,5 +1,33 @@
 use crate::cfg::{BlockId, CFG};
 
+/// A control-flow graph as the dominator tree reads it: blocks numbered from 0, which is the entry,
+/// with each block's successors and predecessors indexable in a fixed order.
+pub trait Edges {
+    fn len(&self) -> usize;
+    fn successor_count(&self, b: usize) -> usize;
+    fn successor(&self, b: usize, i: usize) -> usize;
+    fn predecessor_count(&self, b: usize) -> usize;
+    fn predecessor(&self, b: usize, i: usize) -> usize;
+}
+
+impl Edges for CFG {
+    fn len(&self) -> usize {
+        self.blocks.len()
+    }
+    fn successor_count(&self, b: usize) -> usize {
+        self.blocks[b].successors.len()
+    }
+    fn successor(&self, b: usize, i: usize) -> usize {
+        self.blocks[b].successors[i]
+    }
+    fn predecessor_count(&self, b: usize) -> usize {
+        self.blocks[b].predecessors.len()
+    }
+    fn predecessor(&self, b: usize, i: usize) -> usize {
+        self.blocks[b].predecessors[i]
+    }
+}
+
 /// Dominator tree and dominance frontiers, computed via Cooper-Harvey-Kennedy algorithm.
 pub struct DominatorTree {
     /// Immediate dominator: idom[b] = immediate dominator of block b.
@@ -7,7 +35,8 @@ pub struct DominatorTree {
     pub idom: Vec<BlockId>,
     /// Children in the dominator tree.
     pub dom_children: Vec<Vec<BlockId>>,
-    /// Dominance frontier: df[b] = set of blocks in the dominance frontier of b.
+    /// Dominance frontier: df[b] = set of blocks in the dominance frontier of b. Empty when the
+    /// tree was built by [`DominatorTree::build_over`] without frontiers.
     pub dom_frontier: Vec<Vec<BlockId>>,
     /// Reverse postorder traversal of the CFG.
     pub rpo: Vec<BlockId>,
@@ -19,7 +48,13 @@ const UNDEF: usize = usize::MAX;
 
 impl DominatorTree {
     pub fn build(cfg: &CFG) -> Self {
-        let n = cfg.blocks.len();
+        Self::build_over(cfg, true)
+    }
+
+    /// The tree over any graph. Frontiers are only worked out when asked for: most users of the
+    /// tree read dominance and the tree's shape and never look at them.
+    pub fn build_over(g: &impl Edges, frontiers: bool) -> Self {
+        let n = g.len();
         if n == 0 {
             return DominatorTree {
                 idom: vec![],
@@ -31,7 +66,7 @@ impl DominatorTree {
         }
 
         // Step 1: Compute reverse postorder via DFS
-        let rpo = compute_rpo(cfg);
+        let rpo = compute_rpo(g);
         let mut rpo_number = vec![UNDEF; n];
         for (pos, &block) in rpo.iter().enumerate() {
             rpo_number[block] = pos;
@@ -48,7 +83,8 @@ impl DominatorTree {
             for &b in rpo.iter().skip(1) {
                 // Find first processed predecessor
                 let mut new_idom = UNDEF;
-                for &p in &cfg.blocks[b].predecessors {
+                for i in 0..g.predecessor_count(b) {
+                    let p = g.predecessor(b, i);
                     if idom[p] != UNDEF {
                         if new_idom == UNDEF {
                             new_idom = p;
@@ -65,19 +101,42 @@ impl DominatorTree {
         }
 
         // Step 3: Build dom_children from idom
-        let mut dom_children = vec![vec![]; n];
+        let mut child_count = vec![0usize; n];
+        for b in 0..n {
+            if idom[b] != UNDEF && idom[b] != b {
+                child_count[idom[b]] += 1;
+            }
+        }
+        let mut dom_children: Vec<Vec<BlockId>> =
+            child_count.iter().map(|&c| Vec::with_capacity(c)).collect();
         for b in 0..n {
             if idom[b] != UNDEF && idom[b] != b {
                 dom_children[idom[b]].push(b);
             }
         }
 
-        // Step 4: Compute dominance frontiers
+        let mut tree = DominatorTree {
+            idom,
+            dom_children,
+            dom_frontier: Vec::new(),
+            rpo,
+            rpo_number,
+        };
+        if frontiers {
+            tree.dom_frontier = tree.frontiers(g);
+        }
+        tree
+    }
+
+    /// Dominance frontiers of every block of `g`, which this tree was built over.
+    pub fn frontiers(&self, g: &impl Edges) -> Vec<Vec<BlockId>> {
+        let n = g.len();
+        let idom = &self.idom;
         let mut dom_frontier: Vec<Vec<BlockId>> = vec![vec![]; n];
         for b in 0..n {
-            if cfg.blocks[b].predecessors.len() >= 2 {
-                for &pred in &cfg.blocks[b].predecessors {
-                    let mut runner = pred;
+            if g.predecessor_count(b) >= 2 {
+                for i in 0..g.predecessor_count(b) {
+                    let mut runner = g.predecessor(b, i);
                     // Walk up the dominator tree from pred until we reach idom[b]
                     while runner != UNDEF && runner != idom[b] {
                         if !dom_frontier[runner].contains(&b) {
@@ -88,14 +147,7 @@ impl DominatorTree {
                 }
             }
         }
-
-        DominatorTree {
-            idom,
-            dom_children,
-            dom_frontier,
-            rpo,
-            rpo_number,
-        }
+        dom_frontier
     }
 
     /// Returns true if block `a` dominates block `b`.
@@ -128,8 +180,8 @@ fn intersect(idom: &[usize], rpo_number: &[usize], mut b1: BlockId, mut b2: Bloc
 }
 
 /// Compute reverse postorder of the CFG via iterative DFS from block 0.
-fn compute_rpo(cfg: &CFG) -> Vec<BlockId> {
-    let n = cfg.blocks.len();
+fn compute_rpo(g: &impl Edges) -> Vec<BlockId> {
+    let n = g.len();
     let mut visited = vec![false; n];
     let mut postorder = Vec::with_capacity(n);
 
@@ -139,8 +191,8 @@ fn compute_rpo(cfg: &CFG) -> Vec<BlockId> {
 
     while let Some((block, idx)) = stack.last_mut() {
         let b = *block;
-        if *idx < cfg.blocks[b].successors.len() {
-            let succ = cfg.blocks[b].successors[*idx];
+        if *idx < g.successor_count(b) {
+            let succ = g.successor(b, *idx);
             *idx += 1;
             if !visited[succ] {
                 visited[succ] = true;

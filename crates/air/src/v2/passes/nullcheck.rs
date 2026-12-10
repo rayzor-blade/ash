@@ -145,7 +145,7 @@ impl Pass for NullCheckElim {
 
     fn run(&self, f: &mut Function, _opts: &PassOptions) -> Result<PassStats> {
         let mut stats = PassStats::default();
-        let cfg = CfgInfo::build(f);
+        let cfg = CfgInfo::shared(f);
         let defs = def_sites(f);
         let nonnull = non_null_defs(f, &defs);
         let anchors = guard_anchors(f, &cfg, &defs);

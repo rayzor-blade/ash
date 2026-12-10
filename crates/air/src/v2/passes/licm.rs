@@ -48,7 +48,7 @@ impl Pass for LoopInvariantCodeMotion {
         let mut skip: FxHashSet<BlockId> = FxHashSet::default();
 
         for _ in 0..MAX_ROUNDS {
-            let cfg = CfgInfo::build(f);
+            let cfg = CfgInfo::shared(f);
             let forest = LoopForest::analyze(f, &cfg);
             if forest.is_empty() {
                 break;
@@ -176,7 +176,7 @@ impl Pass for LoopAllocHoisting {
         let mut skip: FxHashSet<BlockId> = FxHashSet::default();
 
         for _ in 0..MAX_ROUNDS {
-            let cfg = CfgInfo::build(f);
+            let cfg = CfgInfo::shared(f);
             let forest = LoopForest::analyze(f, &cfg);
             if forest.is_empty() {
                 break;

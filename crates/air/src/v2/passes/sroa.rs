@@ -860,7 +860,7 @@ fn plan_for(
         }
     }
 
-    let cfg = CfgInfo::build(f);
+    let cfg = CfgInfo::shared(f);
     let handlers = handler_blocks(f);
     let nb = f.blocks.len();
 
@@ -997,7 +997,7 @@ fn plan_for(
                 .push((r, fd, Var::Stitch(i)));
         }
         while let Some(x) = work.pop() {
-            for &y in &cfg.dom.dom_frontier[x] {
+            for &y in &cfg.frontiers()[x] {
                 if !in_scope[r][y] {
                     continue; // the variable does not exist there
                 }

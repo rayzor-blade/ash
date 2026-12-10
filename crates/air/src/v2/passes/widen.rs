@@ -460,7 +460,7 @@ fn hoist_guards(
     for g in guards {
         // The preheader gets `if !guard(last) { throw }`, spliced in as the
         // entry edge's terminator.
-        let cfg = CfgInfo::build(f);
+        let cfg = CfgInfo::shared(f);
         let forest = LoopForest::analyze(f, &cfg);
         let lid = forest
             .innermost_first()
@@ -589,7 +589,7 @@ impl Lanes {
 }
 
 fn loop_blocks(f: &Function, header: BlockId) -> FxHashSet<BlockId> {
-    let cfg = CfgInfo::build(f);
+    let cfg = CfgInfo::shared(f);
     let forest = LoopForest::analyze(f, &cfg);
     forest
         .innermost_first()
@@ -993,7 +993,7 @@ fn collapse_reduction(
     // this rewrite with its own values -- `total` is only what the remainder
     // starts from.
     if finishes_here {
-        let cfg = CfgInfo::build(f);
+        let cfg = CfgInfo::shared(f);
         let past_loop =
             |bid: BlockId| bid != mid && !body.contains(&bid) && cfg.dominates(mid, bid);
         for b in 0..f.blocks.len() {
@@ -1076,7 +1076,7 @@ fn prepare_epilogue(
         return Err(Decline::LimitNotInvariant);
     }
 
-    let cfg = CfgInfo::build(f);
+    let cfg = CfgInfo::shared(f);
     let forest = LoopForest::analyze(f, &cfg);
     let lid = forest
         .innermost_first()
@@ -1259,7 +1259,7 @@ fn wire_epilogue(
     // copy's exit dominates: a block reachable from the vector loop as well
     // (a guard's throw path) still wants the value it was reached with.
     let copy_exit = bmap[&bound.exit];
-    let cfg = CfgInfo::build(f);
+    let cfg = CfgInfo::shared(f);
     let scope: Vec<BlockId> = (0..f.blocks.len())
         .map(|i| BlockId(i as u32))
         .filter(|b| cfg.dominates(copy_exit, *b))

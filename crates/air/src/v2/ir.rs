@@ -1441,24 +1441,46 @@ impl Terminator {
     /// Ordered successor list (may contain duplicates for degenerate
     /// branches; use [`Function::succ_blocks`] for the deduplicated CFG view).
     pub fn successors(&self) -> Vec<BlockId> {
+        let mut v = Vec::with_capacity(self.successor_bound());
+        self.for_each_successor(|s| v.push(s));
+        v
+    }
+
+    /// The number of successors listed, duplicates included.
+    pub fn successor_bound(&self) -> usize {
         match self {
-            Terminator::Ret { .. } | Terminator::Throw { .. } | Terminator::Rethrow { .. } => {
-                vec![]
-            }
-            Terminator::Jump { target } => vec![*target],
+            Terminator::Ret { .. } | Terminator::Throw { .. } | Terminator::Rethrow { .. } => 0,
+            Terminator::Jump { .. } => 1,
+            Terminator::CondJump { .. } | Terminator::Trap { .. } => 2,
+            Terminator::Switch { targets, .. } => targets.len() + 1,
+        }
+    }
+
+    /// Calls `visit` on each successor in the order [`Terminator::successors`] lists them.
+    pub fn for_each_successor(&self, mut visit: impl FnMut(BlockId)) {
+        match self {
+            Terminator::Ret { .. } | Terminator::Throw { .. } | Terminator::Rethrow { .. } => {}
+            Terminator::Jump { target } => visit(*target),
             Terminator::CondJump {
                 if_true, if_false, ..
-            } => vec![*if_true, *if_false],
+            } => {
+                visit(*if_true);
+                visit(*if_false);
+            }
             Terminator::Switch {
                 targets, default, ..
             } => {
-                let mut v = targets.clone();
-                v.push(*default);
-                v
+                for &t in targets {
+                    visit(t);
+                }
+                visit(*default);
             }
             Terminator::Trap {
                 normal, handler, ..
-            } => vec![*normal, *handler],
+            } => {
+                visit(*normal);
+                visit(*handler);
+            }
         }
     }
 
@@ -1865,12 +1887,12 @@ impl Function {
     /// exceptional edge to the innermost handler when the block can throw.
     pub fn succ_blocks(&self, b: BlockId) -> Vec<BlockId> {
         let blk = &self.blocks[b.idx()];
-        let mut out: Vec<BlockId> = Vec::new();
-        for s in blk.term.successors() {
+        let mut out: Vec<BlockId> = Vec::with_capacity(blk.term.successor_bound() + 1);
+        blk.term.for_each_successor(|s| {
             if !out.contains(&s) {
                 out.push(s);
             }
-        }
+        });
         if let Some(h) = blk.handler
             && self.block_may_throw(b)
             && !out.contains(&h)
@@ -1880,18 +1902,44 @@ impl Function {
         out
     }
 
-    /// Deduplicated predecessor lists for all blocks.
-    pub fn preds(&self) -> Vec<Vec<BlockId>> {
-        let mut preds: Vec<Vec<BlockId>> = vec![vec![]; self.blocks.len()];
-        for b in 0..self.blocks.len() {
-            let bid = BlockId(b as u32);
-            for s in self.succ_blocks(bid) {
-                if !preds[s.idx()].contains(&bid) {
-                    preds[s.idx()].push(bid);
+    /// Whether [`Function::succ_blocks`] of `b` is exactly `expected`, without building the list.
+    pub fn succ_blocks_are(&self, b: BlockId, expected: &[BlockId]) -> bool {
+        let blk = &self.blocks[b.idx()];
+        let mut matched = 0;
+        let mut ok = true;
+        blk.term.for_each_successor(|s| {
+            if ok && !expected[..matched].contains(&s) {
+                if expected.get(matched) == Some(&s) {
+                    matched += 1;
+                } else {
+                    ok = false;
                 }
             }
+        });
+        if ok
+            && let Some(h) = blk.handler
+            && self.block_may_throw(b)
+            && !expected[..matched].contains(&h)
+        {
+            if expected.get(matched) == Some(&h) {
+                matched += 1;
+            } else {
+                ok = false;
+            }
         }
-        preds
+        ok && matched == expected.len()
+    }
+
+    /// [`Function::succ_blocks`] of every block.
+    pub fn all_succ_blocks(&self) -> Vec<Vec<BlockId>> {
+        (0..self.blocks.len())
+            .map(|b| self.succ_blocks(BlockId(b as u32)))
+            .collect()
+    }
+
+    /// Deduplicated predecessor lists for all blocks.
+    pub fn preds(&self) -> Vec<Vec<BlockId>> {
+        preds_of(&self.all_succ_blocks())
     }
 
     /// Human-readable dump for debugging and test failure diagnostics.
@@ -1923,6 +1971,24 @@ impl Function {
         }
         s
     }
+}
+
+/// The predecessor lists of a graph given by its deduplicated successor lists, each in the order
+/// the blocks that reach it come in.
+pub fn preds_of(succs: &[Vec<BlockId>]) -> Vec<Vec<BlockId>> {
+    let mut degree = vec![0usize; succs.len()];
+    for ss in succs {
+        for s in ss {
+            degree[s.idx()] += 1;
+        }
+    }
+    let mut preds: Vec<Vec<BlockId>> = degree.iter().map(|&d| Vec::with_capacity(d)).collect();
+    for (b, ss) in succs.iter().enumerate() {
+        for s in ss {
+            preds[s.idx()].push(BlockId(b as u32));
+        }
+    }
+    preds
 }
 
 #[cfg(test)]

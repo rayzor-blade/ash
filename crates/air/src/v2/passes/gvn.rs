@@ -136,7 +136,7 @@ impl Pass for GlobalValueNumbering {
 
     fn run(&self, f: &mut Function, _opts: &PassOptions) -> Result<PassStats> {
         let mut stats = PassStats::default();
-        let cfg = CfgInfo::build(f);
+        let cfg = CfgInfo::shared(f);
         let defs = def_sites(f);
         let handlers = handler_blocks(f);
         // Phis are not edited until the rewrites below, so this holds for

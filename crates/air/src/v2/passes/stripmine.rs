@@ -57,7 +57,7 @@ impl Pass for StripMine {
 
     fn run(&self, f: &mut Function, _opts: &PassOptions) -> Result<PassStats> {
         let mut stats = PassStats::default();
-        let cfg = CfgInfo::build(f);
+        let cfg = CfgInfo::shared(f);
         let forest = LoopForest::analyze(f, &cfg);
         let mut constants = FxHashSet::default();
         let mut defs: FxHashMap<ValueId, &Instr> = FxHashMap::default();

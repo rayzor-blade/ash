@@ -3,9 +3,11 @@
 
 use super::facts::CallSummary;
 use super::ir::*;
-use super::lower::build_domtree_from_succs;
-use crate::dominance::DominatorTree;
+use crate::dominance::{DominatorTree, Edges};
 use crate::v2::FxHashSet;
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::OnceLock;
 
 // ---------------------------------------------------------------------------
 // CFG snapshot
@@ -19,20 +21,100 @@ use crate::v2::FxHashSet;
 pub struct CfgInfo {
     pub succs: Vec<Vec<BlockId>>,
     pub preds: Vec<Vec<BlockId>>,
+    /// The dominator tree. Its `dom_frontier` is empty; see [`CfgInfo::frontiers`].
     pub dom: DominatorTree,
+    frontiers: OnceLock<Vec<Vec<usize>>>,
+}
+
+thread_local! {
+    static SHARED: RefCell<Option<Rc<CfgInfo>>> = const { RefCell::new(None) };
+}
+
+/// The successor and predecessor lists as the dominator tree reads them.
+struct Graph<'a> {
+    succs: &'a [Vec<BlockId>],
+    preds: &'a [Vec<BlockId>],
+}
+
+impl Edges for Graph<'_> {
+    fn len(&self) -> usize {
+        self.succs.len()
+    }
+    fn successor_count(&self, b: usize) -> usize {
+        self.succs[b].len()
+    }
+    fn successor(&self, b: usize, i: usize) -> usize {
+        self.succs[b][i].idx()
+    }
+    fn predecessor_count(&self, b: usize) -> usize {
+        self.preds[b].len()
+    }
+    fn predecessor(&self, b: usize, i: usize) -> usize {
+        self.preds[b][i].idx()
+    }
 }
 
 impl CfgInfo {
     pub fn build(f: &Function) -> Self {
-        let nb = f.blocks.len();
-        let succs: Vec<Vec<BlockId>> = (0..nb).map(|b| f.succ_blocks(BlockId(b as u32))).collect();
-        let preds = f.preds();
-        let raw: Vec<Vec<usize>> = succs
-            .iter()
-            .map(|ss| ss.iter().map(|s| s.idx()).collect())
-            .collect();
-        let dom = build_domtree_from_succs(&raw);
-        CfgInfo { succs, preds, dom }
+        let succs = f.all_succ_blocks();
+        let preds = preds_of(&succs);
+        let dom = DominatorTree::build_over(
+            &Graph {
+                succs: &succs,
+                preds: &preds,
+            },
+            false,
+        );
+        CfgInfo {
+            succs,
+            preds,
+            dom,
+            frontiers: OnceLock::new(),
+        }
+    }
+
+    /// The CFG of `f`, the one this thread asked for last when `f`'s successor lists are the same.
+    ///
+    /// A pass that finds nothing to change leaves the graph as it found it, and the next pass
+    /// needs the same one. The lists are compared in full on every call, so a pass that did change
+    /// the graph gets a new one.
+    pub fn shared(f: &Function) -> Rc<CfgInfo> {
+        SHARED.with(|slot| {
+            let mut slot = slot.borrow_mut();
+            if let Some(cfg) = slot.as_ref()
+                && cfg.describes(f)
+            {
+                return Rc::clone(cfg);
+            }
+            let cfg = Rc::new(CfgInfo::build(f));
+            *slot = Some(Rc::clone(&cfg));
+            cfg
+        })
+    }
+
+    /// Lets go of the graph [`CfgInfo::shared`] holds for this thread.
+    pub fn forget_shared() {
+        SHARED.with(|slot| slot.borrow_mut().take());
+    }
+
+    fn describes(&self, f: &Function) -> bool {
+        f.blocks.len() == self.succs.len()
+            && self
+                .succs
+                .iter()
+                .enumerate()
+                .all(|(b, expected)| f.succ_blocks_are(BlockId(b as u32), expected))
+    }
+
+    /// The dominance frontier of every block, worked out on first use: only SSA construction asks
+    /// for it, and most analyses read dominance alone.
+    pub fn frontiers(&self) -> &[Vec<usize>] {
+        self.frontiers.get_or_init(|| {
+            self.dom.frontiers(&Graph {
+                succs: &self.succs,
+                preds: &self.preds,
+            })
+        })
     }
 
     #[inline]

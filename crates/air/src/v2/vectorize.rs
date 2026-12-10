@@ -221,7 +221,7 @@ pub fn analyze_with(
     opts: &VecOptions,
     pool: &dyn Fn(usize) -> Option<i32>,
 ) -> Vec<LoopPlan> {
-    let cfg = CfgInfo::build(f);
+    let cfg = CfgInfo::shared(f);
     let forest = LoopForest::analyze(f, &cfg);
     forest
         .innermost_first()

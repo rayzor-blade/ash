@@ -3,7 +3,7 @@ use crate::cfg::{BlockId, CFG};
 /// A control-flow graph as the dominator tree reads it: blocks numbered from 0, which is the entry,
 /// with each block's successors and predecessors indexable in a fixed order.
 pub trait Edges {
-    fn len(&self) -> usize;
+    fn block_count(&self) -> usize;
     fn successor_count(&self, b: usize) -> usize;
     fn successor(&self, b: usize, i: usize) -> usize;
     fn predecessor_count(&self, b: usize) -> usize;
@@ -11,7 +11,7 @@ pub trait Edges {
 }
 
 impl Edges for CFG {
-    fn len(&self) -> usize {
+    fn block_count(&self) -> usize {
         self.blocks.len()
     }
     fn successor_count(&self, b: usize) -> usize {
@@ -54,7 +54,7 @@ impl DominatorTree {
     /// The tree over any graph. Frontiers are only worked out when asked for: most users of the
     /// tree read dominance and the tree's shape and never look at them.
     pub fn build_over(g: &impl Edges, frontiers: bool) -> Self {
-        let n = g.len();
+        let n = g.block_count();
         if n == 0 {
             return DominatorTree {
                 idom: vec![],
@@ -130,7 +130,7 @@ impl DominatorTree {
 
     /// Dominance frontiers of every block of `g`, which this tree was built over.
     pub fn frontiers(&self, g: &impl Edges) -> Vec<Vec<BlockId>> {
-        let n = g.len();
+        let n = g.block_count();
         let idom = &self.idom;
         let mut dom_frontier: Vec<Vec<BlockId>> = vec![vec![]; n];
         for b in 0..n {
@@ -181,7 +181,7 @@ fn intersect(idom: &[usize], rpo_number: &[usize], mut b1: BlockId, mut b2: Bloc
 
 /// Compute reverse postorder of the CFG via iterative DFS from block 0.
 fn compute_rpo(g: &impl Edges) -> Vec<BlockId> {
-    let n = g.len();
+    let n = g.block_count();
     let mut visited = vec![false; n];
     let mut postorder = Vec::with_capacity(n);
 

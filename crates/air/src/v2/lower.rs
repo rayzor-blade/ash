@@ -1752,7 +1752,7 @@ pub(crate) fn build_domtree_from_succs(succs: &[Vec<usize>]) -> DominatorTree {
         preds: Vec<Vec<usize>>,
     }
     impl crate::dominance::Edges for Raw<'_> {
-        fn len(&self) -> usize {
+        fn block_count(&self) -> usize {
             self.succs.len()
         }
         fn successor_count(&self, b: usize) -> usize {

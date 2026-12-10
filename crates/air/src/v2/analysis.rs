@@ -37,7 +37,7 @@ struct Graph<'a> {
 }
 
 impl Edges for Graph<'_> {
-    fn len(&self) -> usize {
+    fn block_count(&self) -> usize {
         self.succs.len()
     }
     fn successor_count(&self, b: usize) -> usize {

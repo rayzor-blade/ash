@@ -6,8 +6,8 @@
 //! The counts are static: one per place in the source, not per execution. They size the
 //! opportunity; they do not measure a gain.
 
-use std::collections::BTreeMap;
 use air::v2::FxHashSet;
+use std::collections::BTreeMap;
 
 use ash_nair::lower::Module;
 use ash_tast::Tast;

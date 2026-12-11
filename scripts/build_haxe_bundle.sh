@@ -19,6 +19,10 @@ set -euo pipefail
 HAXE_TAG=4.3.6
 HAXE_SHA=760c0dd9972abadceba4e72edb1db13b2a4fb315
 
+# Library versions the compiler builds with. Its opam file leaves most of them open, and a
+# newer extlib changes the labels the compiler calls it with.
+OPAM_PINS=(extlib.1.7.9 camlp5.8.03.00 sedlex.3.7 ptmap.2.0.5 sha.1.15.4 xml-light.2.5)
+
 MBEDTLS_URL=https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-2.28.10/mbedtls-2.28.10.tar.bz2
 MBEDTLS_SHA256=19e5b81fdac0fe22009b9e2bdcd52d7dcafbf62bc67fc59cf0a76b5b5540d149
 PCRE2_URL=https://github.com/PCRE2Project/pcre2/releases/download/pcre2-10.44/pcre2-10.44.tar.gz
@@ -87,6 +91,7 @@ fi
 
 if [[ -n "${ASH_HAXE_CI:-}" ]]; then
   # --no-depexts: the system packages (neko, zlib) are installed before this runs
+  opam install --yes --no-depexts "${OPAM_PINS[@]}"
   ( cd "$HAXE_SRC" && opam install . --yes --deps-only --no-depexts )
   eval "$(opam env)"
   PREFIX="${ASH_HAXE_LIBS:-${TMPDIR:-/tmp}/ash-haxe-libs}"

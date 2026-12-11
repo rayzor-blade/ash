@@ -33,7 +33,7 @@ fn intern(strings: &mut Vec<String>, text: &str) -> u32 {
     }
 }
 
-fn plain(kind: u32) -> HLType {
+fn plain(kind: hl::hl_type_kind) -> HLType {
     HLType {
         kind,
         ..Default::default()
@@ -41,7 +41,7 @@ fn plain(kind: u32) -> HLType {
 }
 
 /// An object's or structure's entry in the file: its name, layout and method table.
-fn object(kind: u32, o: &ObjType) -> HLType {
+fn object(kind: hl::hl_type_kind, o: &ObjType) -> HLType {
     HLType {
         kind,
         obj: Some(HLTypeObj {
@@ -81,7 +81,7 @@ fn object(kind: u32, o: &ObjType) -> HLType {
 /// A type as the file writes it.
 fn file_type(module: &Module, t: &HlType) -> HLType {
     let table = &module.types.table;
-    let function = |kind: u32, args: &[usize], ret: usize| HLType {
+    let function = |kind: hl::hl_type_kind, args: &[usize], ret: usize| HLType {
         kind,
         fun: Some(HLTypeFun {
             args: args.iter().map(|a| TypeRef(*a)).collect(),
@@ -90,7 +90,7 @@ fn file_type(module: &Module, t: &HlType) -> HLType {
         }),
         ..Default::default()
     };
-    let wrapper = |kind: u32, inner: usize| HLType {
+    let wrapper = |kind: hl::hl_type_kind, inner: usize| HLType {
         kind,
         tparam: Some(TypeRef(inner)),
         ..Default::default()

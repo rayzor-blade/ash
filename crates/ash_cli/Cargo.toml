@@ -11,7 +11,7 @@ description = "ASH HashLink VM CLI - hybrid interpreter/JIT runner"
 # binary, with no LLVM linked.
 [features]
 default = ["llvm"]
-llvm = ["dep:inkwell", "ash_core/llvm", "ash_interp/llvm"]
+llvm = ["dep:inkwell", "ash_core/llvm", "ash_interp/llvm", "ash_nair_hl/llvm"]
 # See ash_core's feature of the same name.
 all-targets = ["llvm", "ash_core/all-targets"]
 
@@ -25,6 +25,9 @@ brotli = "7"
 ash_page = { path = "../ash_page" }
 ash_core = { path = "../ash", default-features = false, features = ["embedded-runtime"] }
 ash_interp = { path = "../ash_interp", default-features = false }
+# `ash run build.hxml` runs a Haxe program through nAIR.
+ash_nair_hl = { path = "../ash_nair_hl", default-features = false }
+sha2 = "0.10"
 ash_trace = { path = "../ash_trace" }
 anyhow = { workspace = true }
 inkwell = { workspace = true, optional = true }

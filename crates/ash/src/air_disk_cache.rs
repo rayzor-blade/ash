@@ -44,26 +44,29 @@ pub struct Options {
     pub enabled: bool,
     pub stats: bool,
 }
+/// The directory the user's caches live in: `%LOCALAPPDATA%`, `$XDG_CACHE_HOME`, or the home
+/// directory's `Library/Caches` (macOS) or `.cache`.
+pub fn user_cache_dir() -> Option<PathBuf> {
+    if cfg!(target_os = "windows") {
+        std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
+    } else if let Some(base) = std::env::var_os("XDG_CACHE_HOME") {
+        Some(PathBuf::from(base))
+    } else {
+        std::env::var_os("HOME").map(|home| {
+            PathBuf::from(home).join(if cfg!(target_os = "macos") {
+                "Library/Caches"
+            } else {
+                ".cache"
+            })
+        })
+    }
+}
+
 impl Default for Options {
     fn default() -> Self {
         let directory = std::env::var_os("ASH_AIR_DISK_CACHE_DIR")
             .map(PathBuf::from)
-            .or_else(|| {
-                let base = if cfg!(target_os = "windows") {
-                    std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
-                } else if let Some(base) = std::env::var_os("XDG_CACHE_HOME") {
-                    Some(PathBuf::from(base))
-                } else {
-                    std::env::var_os("HOME").map(|home| {
-                        PathBuf::from(home).join(if cfg!(target_os = "macos") {
-                            "Library/Caches"
-                        } else {
-                            ".cache"
-                        })
-                    })
-                };
-                base.map(|base| base.join("ash/air"))
-            });
+            .or_else(|| user_cache_dir().map(|base| base.join("ash/air")));
         Self {
             directory,
             budget_bytes: std::env::var("ASH_AIR_DISK_CACHE_MB")

@@ -384,6 +384,7 @@ static CRASH_BACKTRACE: OnceLock<bool> = OnceLock::new();
 #[global_allocator]
 static GLOBAL: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
 
+mod hx;
 mod trace;
 mod web;
 use ash_interp::interpreter::HLExceptionPropagation;
@@ -438,6 +439,35 @@ fn provide_versioned_runtime(program: &std::path::Path, abi: u32) {
         "[ash] staged {} for HDLLs built against HashLink {abi}.x",
         dest.display()
     );
+}
+
+/// Hands the program its argv. The runtime side (`hlp_sys_init` in ash_std) had no caller for a
+/// while, so `Sys.args()` answered from nothing. The linkage choice and the init are idempotent
+/// (Once-guarded), so doing this here is safe for every mode.
+pub(crate) fn hand_program_its_argv(file: &std::path::Path, args: &[String]) -> Result<()> {
+    ash_core::native_lib::choose_std_linkage(file);
+    init_std_library()?;
+    let addr = ash_core::native_lib::std_symbol_addr("hlp_sys_init")
+        .ok_or_else(|| anyhow::anyhow!("hlp_sys_init not found in ash_std"))?;
+    type SysInit = unsafe extern "C" fn(*mut *mut u8, i32, *mut u8);
+    let sys_init: SysInit = unsafe { std::mem::transmute(addr) };
+    // NUL-terminated UTF-8, the pchar contract sys.rs documents.
+    let mut bufs: Vec<Vec<u8>> = args
+        .iter()
+        .map(|a| {
+            let mut b = a.as_bytes().to_vec();
+            b.push(0);
+            b
+        })
+        .collect();
+    let mut ptrs: Vec<*mut u8> = bufs.iter_mut().map(|b| b.as_mut_ptr()).collect();
+    let mut file_buf = file.to_string_lossy().as_bytes().to_vec();
+    file_buf.push(0);
+    unsafe {
+        sys_init(ptrs.as_mut_ptr(), ptrs.len() as i32, file_buf.as_mut_ptr());
+    }
+    // hlp_sys_init copies everything out, so the temporaries may drop.
+    Ok(())
 }
 
 fn main() {
@@ -1155,6 +1185,21 @@ fn run() -> Result<()> {
         program_args,
     }) = &cli.command
     {
+        if module.extension().is_some_and(|e| e == "hxml") {
+            return hx::run(
+                module,
+                program_args,
+                hx::Run {
+                    engines: match cli.mode {
+                        Mode::Interp => ash_nair_hl::run::Engines::Interp,
+                        Mode::Hybrid => ash_nair_hl::run::Engines::Tiered,
+                        Mode::Jit => ash_nair_hl::run::Engines::Eager,
+                    },
+                    tree_fusion: !cli.no_tree_fusion,
+                    tree_fusion_log: cli.tree_fusion_log,
+                },
+            );
+        }
         std::process::exit(web::run_module(module, dirs, program_args)?);
     }
     if let Some(Command::Serve { dir, port }) = &cli.command {
@@ -1187,35 +1232,8 @@ fn run() -> Result<()> {
     // files are.
     provide_versioned_runtime(&hl_path, cli.abi_version);
 
-    // Hand the program its argv before any mode runs. The runtime side
-    // (hlp_sys_init in ash_std) has existed for a while with no caller, so
-    // Sys.args() answered from nothing. The linkage choice and init are
-    // idempotent (Once-guarded), so doing them here is safe for every mode.
-    {
-        ash_core::native_lib::choose_std_linkage(&hl_path);
-        init_std_library()?;
-        let addr = ash_core::native_lib::std_symbol_addr("hlp_sys_init")
-            .ok_or_else(|| anyhow::anyhow!("hlp_sys_init not found in ash_std"))?;
-        type SysInit = unsafe extern "C" fn(*mut *mut u8, i32, *mut u8);
-        let sys_init: SysInit = unsafe { std::mem::transmute(addr) };
-        // NUL-terminated UTF-8, the pchar contract sys.rs documents.
-        let mut bufs: Vec<Vec<u8>> = cli
-            .program_args
-            .iter()
-            .map(|a| {
-                let mut b = a.as_bytes().to_vec();
-                b.push(0);
-                b
-            })
-            .collect();
-        let mut ptrs: Vec<*mut u8> = bufs.iter_mut().map(|b| b.as_mut_ptr()).collect();
-        let mut file_buf = hl_path.to_string_lossy().as_bytes().to_vec();
-        file_buf.push(0);
-        unsafe {
-            sys_init(ptrs.as_mut_ptr(), ptrs.len() as i32, file_buf.as_mut_ptr());
-        }
-        // hlp_sys_init copies everything out, so the temporaries may drop.
-    }
+    // Hand the program its argv before any mode runs.
+    hand_program_its_argv(&hl_path, &cli.program_args)?;
 
     {
         let _p = ash_core::profile::scope("init stdlib");

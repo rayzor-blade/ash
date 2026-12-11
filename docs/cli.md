@@ -2,6 +2,7 @@
 
 ```
 ash [OPTIONS] <file.hl> [PROGRAM_ARGS]...
+ash [OPTIONS] run <build.hxml> [PROGRAM_ARGS]...
 ash run [--dir PATH]... <module.wasm> [PROGRAM_ARGS]...
 ash serve [DIR] [--port N]
 ash wasm [--validate] <module.wasm>
@@ -15,6 +16,35 @@ ash --mode interp main.hl                    # interpreter only
 ash --build mygame main.hl                   # native executable
 ash --build mygame.wasm --target wasm32-wasip1 main.hl
 ```
+
+## Running Haxe source
+
+`ash run build.hxml` compiles a Haxe program and runs it, with no `.hl` file
+in between. The build file is an ordinary one for the HashLink target:
+
+```
+-cp src
+-main Main
+-hl out.hl
+```
+
+```bash
+ash run build.hxml                 # compile, then run in hybrid mode
+ash --mode interp run build.hxml a b   # a and b are the program's Sys.args()
+```
+
+The build file needs `-main` and `-hl`, and describes one program (`--next`
+and `--each` are refused). Paths in it are relative to the file, as when you
+run `haxe build.hxml` in its directory. `ash` writes no `out.hl`.
+
+The compiler is the one that ships with ash. The first run downloads the
+bundle for this ash version and platform into the cache directory
+(`~/Library/Caches/ash/haxe` on macOS, `~/.cache/ash/haxe` on Linux), checks
+its SHA-256, and reuses it afterwards. `ASH_HAXE_HOME` names an unpacked
+bundle to use instead, and `ASH_HAXE_URL` names where to download one from.
+A compile error is the compiler's own message, and nothing runs. The
+execution options in the next section apply, except that the promotion
+thresholds are the `application` preset's.
 
 ## Execution
 

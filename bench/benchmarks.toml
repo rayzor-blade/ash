@@ -235,6 +235,62 @@ description = """Promote on the first call. This is the policy the superseded \
 scripts/run_perf_matrix.py used, kept so its historical numbers stay \
 comparable. Not the shipping default (--jit-threshold 100)."""
 
+# ── Haxe source modes ───────────────────────────────────────────────────────
+#
+# `frontend = "haxe"` builds the benchmark from its Haxe source: `ash run build.hxml`
+# compiles it with the compiler bundle, lowers it to nAIR and runs it. A row is one process,
+# so its wall time includes the compiler; the phase table after the main table splits it.
+# None are in the default sweep: they need a bundle (--haxe-bundle or ASH_HAXE_HOME).
+#
+# `cache` is the state of the compiler cache. Warm is the second run onward. Cold starts
+# every sample from an empty cache and the bundle archive, and takes no warmup run. The two
+# are separate rows because pooling them would give a median that no run produced.
+# `like` names the .hl mode with the same engine flags, for the HL column.
+#
+# A name that extends an .hl mode's name inherits that mode's `modes` allowlist on a
+# benchmark, so nothing slow under the interpreter runs under `interp-nair` either.
+# `--jit-tier` is not carried by `ash run build.hxml`, so there is one hybrid row.
+
+[[mode]]
+name = "interp-nair"
+binary = "ash"
+frontend = "haxe"
+cache = "warm"
+like = "interp"
+args = ["--mode", "interp"]
+default = false
+description = "Haxe source on nAIR, interpreter only, compiler cache warm."
+
+[[mode]]
+name = "hybrid-auto-nair"
+binary = "ash"
+frontend = "haxe"
+cache = "warm"
+like = "hybrid-auto"
+args = ["--mode", "hybrid"]
+default = false
+description = "Haxe source on nAIR, the full tier ladder, compiler cache warm."
+
+[[mode]]
+name = "hybrid-auto-nair-eager"
+binary = "ash"
+frontend = "haxe"
+cache = "warm"
+like = "hybrid-eager"
+args = ["--mode", "jit"]
+default = false
+description = "Haxe source on nAIR, every function promoted at its first call, compiler cache warm. On this path --mode jit selects that engine, not full-jit."
+
+[[mode]]
+name = "hybrid-auto-nair-cold"
+binary = "ash"
+frontend = "haxe"
+cache = "cold"
+like = "hybrid-auto"
+args = ["--mode", "hybrid"]
+default = false
+description = "As hybrid-auto-nair, but every sample starts from an empty compiler cache."
+
 # ── Benchmarks ──────────────────────────────────────────────────────────────
 
 # Process-startup floor. Nothing below this is measurable through the CLI, so

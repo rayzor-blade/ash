@@ -36,6 +36,10 @@ try:
 except ModuleNotFoundError as exc:  # pragma: no cover
     raise SystemExit(f"tomllib unavailable (need Python 3.11+): {exc}")
 
+# Sibling module; a caller that loads this file by path does not have scripts/ on sys.path.
+sys.path.append(str(pathlib.Path(__file__).resolve().parent))
+import ash_bench_haxe as haxe_frontend  # noqa: E402
+
 
 SCHEMA_VERSION = 1
 
@@ -436,15 +440,17 @@ def normalize_text(s: str, mode: str) -> str:
 
 
 class RunResult:
-    __slots__ = ("returncode", "signal", "stdout", "stderr", "wall_ms", "timed_out")
+    __slots__ = ("returncode", "signal", "stdout", "stderr", "wall_ms", "timed_out", "phases")
 
-    def __init__(self, returncode, sig, stdout, stderr, wall_ms, timed_out):
+    def __init__(self, returncode, sig, stdout, stderr, wall_ms, timed_out, phases=None):
         self.returncode = returncode
         self.signal = sig
         self.stdout = stdout
         self.stderr = stderr
         self.wall_ms = wall_ms
         self.timed_out = timed_out
+        # {phase: ms} from the profiler's report; set only by the haxe frontend.
+        self.phases = phases
 
     @property
     def ok(self) -> bool:
@@ -534,6 +540,19 @@ class Mode:
                 f"mode {self.name}: unknown binary {self.binary!r} — the CLI "
                 f"is unified; every mode is a flag set on the `ash` binary"
             )
+        # `hl` runs the bytecode file of each benchmark. `haxe` runs `ash run build.hxml` on
+        # its Haxe source, which compiles it first, so a row has a compile part and an execute
+        # part; see ash_bench_haxe.py. `cache` is the compiler-cache state of a haxe row.
+        self.frontend: str = raw.get("frontend", "hl")
+        self.cache: str = raw.get("cache", "warm")
+        # The hl mode with the same engine flags, for the HL column of the phase table.
+        self.like: str | None = raw.get("like")
+        if self.frontend not in ("hl", "haxe"):
+            raise SystemExit(f"mode {self.name}: bad frontend {self.frontend!r} (want hl|haxe)")
+        if self.cache not in ("warm", "cold"):
+            raise SystemExit(f"mode {self.name}: bad cache {self.cache!r} (want warm|cold)")
+        if self.frontend == "hl" and "cache" in raw:
+            raise SystemExit(f"mode {self.name}: `cache` only applies to frontend = \"haxe\"")
 
     @property
     def supports_flags(self) -> bool:
@@ -572,6 +591,13 @@ class Bench:
             raise SystemExit(f"bench {self.name}: no hl file")
         self.hl_path: pathlib.Path = (tests_dir / self.hl_name).resolve()
         self.source_path = tests_dir / (raw["main"] + ".hx") if raw.get("main") else None
+        # What a haxe mode builds. The parity case supplies the main class and the extra
+        # classpath (relative to the tests directory) when the bench does not.
+        self.haxe_main: str | None = raw.get("main") or base.get("main")
+        self.haxe_classpath: list[str] = list(raw.get("classpath") or base.get("classpath") or [])
+        # Why a haxe mode cannot build this bench at all.
+        self.haxe_skip: str = raw.get("haxe_skip", "")
+        self.hxml: pathlib.Path | None = None  # written by Frontend.prepare
 
         self.expectation: str = raw.get("expectation") or base.get(
             "expectation", "exact"
@@ -804,7 +830,10 @@ def command_for(mode: Mode, bench: Bench, binaries: dict, jit_log: bool) -> list
         if jit_log:
             cmd.append("--jit-log")
         cmd.append("--quiet")
-    cmd.append(str(bench.hl_path))
+    if mode.frontend == "haxe":
+        cmd.extend(["run", str(bench.hxml)])
+    else:
+        cmd.append(str(bench.hl_path))
     return cmd
 
 
@@ -830,6 +859,9 @@ def failure_detail(res: RunResult) -> str:
         if line.strip():
             last = line.strip()[:160]
             break
+    if res.returncode is None:
+        # The runner's own verdict on a run that exited 0, or a process that never started.
+        return last or "no exit status"
     return f"exit {res.returncode}" + (f": {last}" if last else "")
 
 
@@ -863,25 +895,29 @@ def resolve_reference(
 
 
 def run_instrumented(mode: Mode, bench: Bench, binaries: dict, args, cwd: pathlib.Path,
-                     ref: Reference | None, variant: str = "head"):
+                     ref: Reference | None, variant: str = "head", haxe=None):
     """One extra run that collects counters and peak RSS.
 
     Separate from the timed runs on purpose. --jit-log and ASH_GC_STATS both
     add stderr writes on hot paths, and /usr/bin/time adds a process; folding
     any of that into the measured runs would put instrumentation cost inside
     the number being compared across baselines.
+
+    A haxe row reports no peak RSS: `time` would report the larger of the Haxe compiler
+    and the program, and the compiler is the larger. Its diagnostic run uses the warm cache
+    whatever the row's own state, since the counters do not depend on it.
     """
-    wrapper = time_wrapper()
+    wrapper = None if mode.frontend == "haxe" else time_wrapper()
     jit_log = mode.supports_flags
     cmd = command_for(mode, bench, binaries, jit_log=jit_log)
     if wrapper:
         cmd = wrapper + cmd
-    res = exec_run(
-        cmd,
-        cwd,
-        build_env(args, instrumented=True, bench=bench, mode=mode),
-        bench.timeout_secs * args.timeout_scale,
-    )
+    env = build_env(args, instrumented=True, bench=bench, mode=mode)
+    timeout = bench.timeout_secs * args.timeout_scale
+    if mode.frontend == "haxe":
+        res = haxe.sample(exec_run, "warm", cmd, cwd, env, timeout)
+    else:
+        res = exec_run(cmd, cwd, env, timeout)
     status = status_for(res)
     checksum = None
     if status == STATUS_OK:
@@ -923,10 +959,17 @@ def run_one(
     ref: Reference | None,
     args,
     cwd: pathlib.Path,
+    haxe=None,
 ) -> dict:
     timeout = bench.timeout_secs * args.timeout_scale
     env = build_env(args, instrumented=False, bench=bench, mode=mode)
     cmd = command_for(mode, bench, binaries, jit_log=False)
+
+    def launch(argv: list[str]) -> RunResult:
+        if mode.frontend == "haxe":
+            return haxe.sample(exec_run, mode.cache, argv, cwd, env, timeout)
+        return exec_run(argv, cwd, env, timeout)
+
     # The base binary runs the same command, one run of it after each timed
     # run of the head, so the two see the same machine in the same minute.
     # Its numbers are a field of this row rather than a row of their own:
@@ -952,6 +995,9 @@ def run_one(
         "mode": mode.name,
         "group": bench.group,
         "binary": mode.binary,
+        "frontend": mode.frontend,
+        "cache": mode.cache if mode.frontend == "haxe" else None,
+        "like": mode.like,
         "hl": bench.hl_name,
         "command": " ".join(cmd),
         "expectation": bench.expectation,
@@ -961,6 +1007,9 @@ def run_one(
         "wall_ms": None,
         "samples_ms": [],
         "sample_tiers": [],
+        # haxe rows: per-sample phases, their summaries, and the part that is not the compiler
+        "sample_phases": [],
+        "phases_ms": None,
         "peak_rss_bytes": None,
         "exit_code": None,
         "signal": None,
@@ -978,14 +1027,15 @@ def run_one(
     # Warmups: page cache, dyld, CPU frequency. NOT JIT warmup — every ASH run
     # is a fresh process and the tier ladder restarts from the interpreter each
     # time, so nothing a warmup run compiles survives into the next one.
-    for _ in range(max(0, args.warmups)):
-        res = exec_run(cmd, cwd, env, timeout)
+    # A cold row has none: a run before the first sample would warm what it measures.
+    for _ in range(0 if mode.cache == "cold" and mode.frontend == "haxe" else max(0, args.warmups)):
+        res = launch(cmd)
         if res.timed_out:
             record["status"] = STATUS_TIMEOUT
             record["detail"] = f"warmup timed out after {timeout:.0f}s"
             return record
         if base:
-            res = exec_run(base_cmd, cwd, env, timeout)
+            res = launch(base_cmd)
             if res.timed_out:
                 base["status"] = STATUS_TIMEOUT
                 base["detail"] = f"warmup timed out after {timeout:.0f}s"
@@ -996,7 +1046,7 @@ def run_one(
         unaffected."""
         if not base or base["status"] != STATUS_OK:
             return
-        res = exec_run(base_cmd, cwd, env, timeout)
+        res = launch(base_cmd)
         st = status_for(res)
         if st != STATUS_OK:
             base["status"] = st
@@ -1021,12 +1071,19 @@ def run_one(
     fingerprints: list[str] = []
     last: RunResult | None = None
     for _ in range(max(1, args.iterations)):
-        res = exec_run(cmd, cwd, env, timeout)
+        res = launch(cmd)
         last = res
         st = status_for(res)
         if st != STATUS_OK:
             record["status"] = st
             record["detail"] = failure_detail(res)
+            gap = haxe_frontend.lowering_gap(res.stderr) if mode.frontend == "haxe" else None
+            if gap:
+                # The lowerer refused a construct it has no lowering for. That places the
+                # program outside nAIR's coverage today; it is not a crash or a wrong answer.
+                record["status"] = STATUS_SKIP
+                record["detail"] = f"nAIR does not lower this program yet: {gap}"
+                return record
             record["exit_code"] = res.returncode
             record["signal"] = res.signal
             record["samples_ms"] = samples
@@ -1035,6 +1092,8 @@ def run_one(
                 base["wall_ms"] = summarize(base["samples_ms"])
             return record
         samples.append(res.wall_ms)
+        if res.phases:
+            record["sample_phases"].append(res.phases)
         record["sample_tiers"].append(parse_tiered(res.stderr))
         verdicts.append(judge(bench, res, ref))
         fingerprints.append(fingerprint(bench, res))
@@ -1044,6 +1103,10 @@ def run_one(
     record["exit_code"] = last.returncode
     record["samples_ms"] = samples
     record["wall_ms"] = summarize(samples)
+    if record["sample_phases"]:
+        record["phases_ms"] = haxe_frontend.phase_summary(
+            record["sample_phases"], samples, summarize
+        )
     if base:
         base["wall_ms"] = summarize(base["samples_ms"])
 
@@ -1073,7 +1136,7 @@ def run_one(
         if not record["output_stable"]:
             record["detail"] += " [WARNING: output varied across runs]"
 
-    inst = run_instrumented(mode, bench, binaries, args, cwd, ref)
+    inst = run_instrumented(mode, bench, binaries, args, cwd, ref, haxe=haxe)
     record["instrumented"] = inst
     record["peak_rss_bytes"] = inst["peak_rss_bytes"]
     record["tiered"] = inst["tiered"]
@@ -1084,7 +1147,7 @@ def run_one(
         record["detail"] = "instrumented run: " + inst["detail"]
     if base and base["status"] == STATUS_OK:
         inst_base = run_instrumented(
-            mode, bench, {**binaries, "ash": binaries["ash-base"]}, args, cwd, ref, "base"
+            mode, bench, {**binaries, "ash": binaries["ash-base"]}, args, cwd, ref, "base", haxe
         )
         base["instrumented"] = inst_base
         if not inst_base["instrumented_ok"]:
@@ -1162,7 +1225,9 @@ def print_table(results: list[dict]) -> None:
             (
                 r["wall_ms"]["median_ms"]
                 for r in rows
-                if r["status"] in COMPARABLE_STATUSES and r["wall_ms"]
+                if r["status"] in COMPARABLE_STATUSES
+                and r["wall_ms"]
+                and r.get("frontend") != "haxe"
             ),
             None,
         )
@@ -1174,7 +1239,12 @@ def print_table(results: list[dict]) -> None:
             if wm and wm["median_ms"]:
                 sd = f"{100.0 * wm['stddev_ms'] / wm['median_ms']:.1f}"
             speed = "-"
-            if base and median and r["status"] in COMPARABLE_STATUSES:
+            if (
+                base
+                and median
+                and r["status"] in COMPARABLE_STATUSES
+                and r.get("frontend") != "haxe"
+            ):
                 speed = f"{base / median:.2f}x"
             gc = r.get("gc") or {}
             gcs = str(gc.get("collections", "-")) if gc else "-"
@@ -1277,6 +1347,13 @@ def index_results(doc: dict) -> dict:
     return {(r["benchmark"], r["mode"]): r for r in doc.get("results", [])}
 
 
+def timed_ms(rec: dict) -> dict | None:
+    """The sample a baseline compares a row on. A haxe row compares its engine part (the
+    process minus the Haxe compiler): the compiler is not changed here, and its spread
+    would swamp the gate."""
+    return (rec.get("phases_ms") or {}).get("engine") or rec.get("wall_ms")
+
+
 def compare_baseline(
     baseline: dict,
     current: dict,
@@ -1350,21 +1427,22 @@ def compare_baseline(
                   f"{fmt_ms(n['wall_ms']['median_ms']):>10}  {'':>9}  RECOVERED")
             continue
 
-        ob = (o["wall_ms"] or {}).get("median_ms")
-        nb = (n["wall_ms"] or {}).get("median_ms")
+        ot, nt = timed_ms(o), timed_ms(n)
+        ob = (ot or {}).get("median_ms")
+        nb = (nt or {}).get("median_ms")
         if not ob or not nb:
             continue
         # A bimodal sample's median is the mix of its two modes, and the mix
         # is a draw. Compare fast against fast, where the engine's own
         # behaviour is, and print both splits so the draw is visible too.
-        bimodal = fmt_modes(o["wall_ms"]) or fmt_modes(n["wall_ms"])
+        bimodal = fmt_modes(ot) or fmt_modes(nt)
         if bimodal:
-            ob = ((o["wall_ms"].get("modes") or {}).get("fast") or {}).get("median_ms", ob)
-            nb = ((n["wall_ms"].get("modes") or {}).get("fast") or {}).get("median_ms", nb)
+            ob = ((ot.get("modes") or {}).get("fast") or {}).get("median_ms", ob)
+            nb = ((nt.get("modes") or {}).get("fast") or {}).get("median_ms", nb)
             notes.append(
                 f"{bench}/{mode}: bimodal, compared on the fast mode: "
-                f"{fmt_modes(o['wall_ms']) or 'one mode'} -> "
-                f"{fmt_modes(n['wall_ms']) or 'one mode'}"
+                f"{fmt_modes(ot) or 'one mode'} -> "
+                f"{fmt_modes(nt) or 'one mode'}"
             )
         delta = (nb - ob) / ob
         abs_delta = nb - ob
@@ -1519,6 +1597,19 @@ def parse_args(argv=None):
         default=None,
         help="what --ash-base was built from, recorded beside its numbers",
     )
+    p.add_argument(
+        "--haxe-bundle",
+        default=os.environ.get("ASH_HAXE_HOME"),
+        help="an unpacked Haxe compiler bundle (scripts/package_haxe_bundle.sh), for the "
+        "`haxe` modes (default: ASH_HAXE_HOME). The runner packs it as the release asset "
+        "the CLI downloads, so cold runs start from an archive",
+    )
+    p.add_argument(
+        "--haxe-archive",
+        default=None,
+        help="a packed compiler bundle with its .sha256 beside it, used as is instead of "
+        "packing --haxe-bundle",
+    )
     p.add_argument("--list", action="store_true", help="list modes/benches and exit")
     return p.parse_args(argv)
 
@@ -1592,7 +1683,8 @@ def main(argv=None) -> int:
     if args.list:
         print("modes:")
         for m in modes:
-            print(f"  {m.name:<18} {m.binary:<8} {' '.join(m.args)}")
+            kind = f"haxe/{m.cache}" if m.frontend == "haxe" else m.binary
+            print(f"  {m.name:<18} {kind:<8} {' '.join(m.args)}")
             if m.description:
                 print(f"  {'':<18} {m.description}")
         print("benchmarks:")
@@ -1637,6 +1729,21 @@ def main(argv=None) -> int:
         if not (base.is_file() and os.access(base, os.X_OK)):
             raise SystemExit(f"--ash-base {base} is not an executable file")
         binaries["ash-base"] = base
+
+    # The compiler the haxe modes use is packed and its cache filled before anything is timed.
+    haxe = None
+    if any(m.frontend == "haxe" for m in modes):
+        haxe = haxe_frontend.Frontend(
+            pathlib.Path(args.haxe_bundle).resolve() if args.haxe_bundle else None,
+            pathlib.Path(args.haxe_archive).resolve() if args.haxe_archive else None,
+        )
+        for name in ("ash", "ash-base"):
+            if name in binaries:
+                eprint(f"[bench] filling the compiler cache for {binaries[name]}")
+                haxe.prime(binaries[name])
+        for b in benches:
+            if b.haxe_main and not b.haxe_skip:
+                haxe.prepare(b, tests_dir)
 
     # Capture before execution; a checkout commit does not establish which
     # runtime is embedded in an old locally built binary.
@@ -1734,8 +1841,28 @@ def main(argv=None) -> int:
                     }
                 )
                 continue
+            if mode.frontend == "haxe" and (bench.haxe_skip or not bench.haxe_main):
+                eprint(f"[bench] {bench.name} / {mode.name} ... SKIP")
+                results.append(
+                    {
+                        "benchmark": bench.name,
+                        "mode": mode.name,
+                        "group": bench.group,
+                        "frontend": "haxe",
+                        "status": STATUS_SKIP,
+                        "detail": bench.haxe_skip or "no Haxe main class in the manifest",
+                        "wall_ms": None,
+                        "samples_ms": [],
+                        "peak_rss_bytes": None,
+                        "checksum": None,
+                        "tiered": None,
+                        "tier_installs": [],
+                        "gc": None,
+                    }
+                )
+                continue
             eprint(f"[bench] {bench.name} / {mode.name} ... ", end="", flush=True)
-            rec = run_one(mode, bench, binaries, ref, args, tests_dir)
+            rec = run_one(mode, bench, binaries, ref, args, tests_dir, haxe)
             results.append(rec)
             med = (rec["wall_ms"] or {}).get("median_ms")
             eprint(
@@ -1783,12 +1910,14 @@ def main(argv=None) -> int:
             "sequential": True,
         },
         "binaries": {k: str(v) for k, v in binaries.items()},
+        "haxe": haxe.identity() if haxe else None,
         "binary_identities": binary_identities,
         "workload_identities": workload_identities,
         "results": results,
     }
 
     print_table(results)
+    haxe_frontend.print_phases(results, fmt_ms)
     print_ab(results)
     print_summary(results)
     print()
@@ -1850,7 +1979,10 @@ def main(argv=None) -> int:
             jit_rows = [
                 r
                 for name, r in rows.items()
-                if name != "interp" and r["status"] in COMPARABLE_STATUSES and r["wall_ms"]
+                if name != "interp"
+                and r["status"] in COMPARABLE_STATUSES
+                and r["wall_ms"]
+                and r.get("frontend") != "haxe"
             ]
             if not jit_rows:
                 continue

@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location("ash_bench", ROOT / "scripts/ash_bench.py")
 BENCH = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(BENCH)
+haxe = BENCH.haxe_frontend
 
 
 class InstrumentedTest(unittest.TestCase):
@@ -127,6 +128,187 @@ class InstrumentedTest(unittest.TestCase):
                     code = BENCH.main(["--ash", sys.executable, "--benchmarks", "binary_trees",
                                        "--modes", "hybrid-auto", "--ignore-load"])
                 self.assertEqual(code, 0 if status == BENCH.STATUS_OK else 1)
+
+
+REPORT = """
+─── phases ──────────────────────────────────
+wall 428.5ms
+phase                                          total ms    self ms    calls  % wall
+main
+  haxe compile                                   313.33     313.33        1   73.1%
+  run                                             97.50      97.50        1   22.8%
+  nair lower                                       6.95       6.95        1    1.6%
+  haxe locate                                      0.18       0.18        1    0.0%
+beadie-broker-1
+  cranelift compile                                6.01       0.02        1    1.4%
+ash-jit-llvm
+  run                                              1.00       1.00        1    0.2%
+"""
+
+
+def phases(locate=0.2, compile_=300.0, lower=7.0, run=40.0):
+    return {"haxe locate": locate, "haxe compile": compile_, "nair lower": lower, "run": run}
+
+
+class FakeFrontend:
+    """Stands in for ash_bench_haxe.Frontend: records the cache state of each sample."""
+
+    def __init__(self, sample_phases=None):
+        self.states = []
+        self.sample_phases = sample_phases or phases()
+
+    def sample(self, execute, cache, cmd, cwd, env, timeout):
+        self.states.append(cache)
+        res = execute(cmd, cwd, env, timeout)
+        if res.returncode == 0:
+            res.phases = dict(self.sample_phases)
+        return res
+
+
+class HaxeFrontendTest(unittest.TestCase):
+    def setUp(self):
+        self.args = BENCH.parse_args(["--iterations", "3", "--warmups", "1"])
+        self.bench = BENCH.Bench({
+            "name": "fib", "hl": "fib.hl", "main": "BenchFib", "expectation": "checksum",
+            "checksums": [{"value": "7", "label": "reference"}],
+        }, {}, ROOT)
+        self.bench.hxml = Path("/fake/build.hxml")
+        self.binaries = {"ash": Path("/fake/ash")}
+
+    def mode(self, cache="warm"):
+        return BENCH.Mode({"name": f"hybrid-auto-nair-{cache}", "args": ["--mode", "hybrid"],
+                           "frontend": "haxe", "cache": cache, "like": "hybrid-auto"})
+
+    def ok(self):
+        return BENCH.RunResult(0, None, "Checksum: 7\n", "", 400.0, False)
+
+    def run_one(self, mode, results, frontend):
+        with patch.object(BENCH, "exec_run", side_effect=results) as execute:
+            record = BENCH.run_one(mode, self.bench, self.binaries, None, self.args, ROOT, frontend)
+        return record, execute
+
+    def test_the_phases_are_read_from_the_main_thread_only(self):
+        got = haxe.parse_phases(REPORT)
+        self.assertEqual(got["haxe compile"], 313.33)
+        self.assertEqual(got["run"], 97.5)
+        self.assertEqual(got["process"], 428.5)
+        self.assertIsNone(haxe.parse_phases(REPORT.replace("  nair lower", "  nair lowerx")))
+        self.assertIsNone(haxe.parse_phases("main\n  run   1.0   1.0   1   1%\n"))
+
+    def test_only_the_lowerers_refusal_is_a_gap(self):
+        self.assertEqual(
+            haxe.lowering_gap("warning\nError: lowering: Foo.bar: no conversion yet\n"),
+            "Foo.bar: no conversion yet",
+        )
+        self.assertIsNone(haxe.lowering_gap("Error: the Haxe compiler failed: exit status: 1\n"))
+        self.assertIsNone(haxe.lowering_gap(""))
+
+    def test_a_cache_state_belongs_to_a_haxe_mode(self):
+        with self.assertRaises(SystemExit):
+            BENCH.Mode({"name": "x", "cache": "cold"})
+        with self.assertRaises(SystemExit):
+            BENCH.Mode({"name": "x", "frontend": "haxe", "cache": "tepid"})
+        with self.assertRaises(SystemExit):
+            BENCH.Mode({"name": "x", "frontend": "elm"})
+
+    def test_a_haxe_row_runs_the_build_file(self):
+        cmd = BENCH.command_for(self.mode(), self.bench, self.binaries, jit_log=False)
+        self.assertEqual(cmd, ["/fake/ash", "--mode", "hybrid", "--quiet", "run", "/fake/build.hxml"])
+
+    def test_warm_and_cold_rows_are_sampled_in_their_own_state(self):
+        for cache, warmups in (("warm", 1), ("cold", 0)):
+            with self.subTest(cache=cache):
+                frontend = FakeFrontend()
+                record, execute = self.run_one(self.mode(cache), [self.ok()] * 10, frontend)
+                self.assertEqual(record["status"], BENCH.STATUS_OK, record["detail"])
+                self.assertEqual(record["cache"], cache)
+                # warmups + timed runs, then one diagnostic run that is always warm
+                self.assertEqual(frontend.states[:-1], [cache] * (warmups + 3))
+                self.assertEqual(frontend.states[-1], "warm")
+                self.assertEqual(execute.call_count, warmups + 3 + 1)
+                self.assertEqual(len(record["sample_phases"]), 3)
+
+    def test_a_haxe_row_splits_its_wall_into_compiler_and_engine(self):
+        record, _ = self.run_one(self.mode(), [self.ok()] * 10, FakeFrontend())
+        p = record["phases_ms"]
+        self.assertEqual(p["haxe compile"]["median_ms"], 300.0)
+        # 400 ms wall, 347.2 ms in the four phases
+        self.assertAlmostEqual(p["other"]["median_ms"], 52.8)
+        self.assertAlmostEqual(p["engine"]["median_ms"], 99.8)
+        self.assertIsNone(record["peak_rss_bytes"])
+
+    def test_a_program_the_lowerer_refuses_is_a_skip_with_its_reason(self):
+        refused = BENCH.RunResult(1, None, "", "Error: lowering: A.b: not lowered yet\n", 250.0, False)
+        record, _ = self.run_one(self.mode(), [refused] * 5, FakeFrontend())
+        self.assertEqual(record["status"], BENCH.STATUS_SKIP)
+        self.assertIn("A.b: not lowered yet", record["detail"])
+
+    def test_any_other_failure_stays_a_failure(self):
+        crashed = BENCH.RunResult(1, None, "", "Error: the Haxe compiler failed\n", 250.0, False)
+        record, _ = self.run_one(self.mode(), [crashed] * 5, FakeFrontend())
+        self.assertEqual(record["status"], BENCH.STATUS_FAIL)
+
+    def test_a_baseline_compares_a_haxe_row_on_its_engine_part(self):
+        def row(compile_ms):
+            samples = [haxe.phase_summary([phases(compile_=compile_ms)], [400.0], BENCH.summarize)]
+            return {
+                "benchmark": "fib", "mode": "hybrid-auto-nair", "status": BENCH.STATUS_OK,
+                "detail": "", "checksum": None, "phases_ms": samples[0],
+                "wall_ms": BENCH.summarize([compile_ms + 100.0]),
+            }
+        doc = lambda r: {"results": [r]}
+        with contextlib.redirect_stdout(io.StringIO()):
+            regressions, _ = BENCH.compare_baseline(doc(row(300.0)), doc(row(900.0)), 0.10, 0.05, 5.0)
+        self.assertEqual(regressions, [])
+
+    def test_a_cold_sample_runs_from_the_archive_and_leaves_nothing_behind(self):
+        with tempfile.TemporaryDirectory() as bundle:
+            (Path(bundle) / "haxe").write_text("")
+            frontend = haxe.Frontend(Path(bundle), None)
+            seen = {}
+
+            def execute(cmd, cwd, env, timeout):
+                seen.clear()
+                seen.update(env)
+                cache = Path(env["XDG_CACHE_HOME"])
+                if "ASH_HAXE_URL" in env:
+                    (cache / "ash" / "haxe" / "v" / "t").mkdir(parents=True)
+                    (cache / "ash" / "haxe" / "v" / "t" / ".complete").write_text("")
+                Path(env["ASH_PROFILE_OUT"]).write_text(REPORT)
+                return BENCH.RunResult(0, None, "", "", 10.0, False)
+
+            try:
+                cold = frontend.sample(execute, "cold", ["ash"], ROOT, {"ASH_HAXE_HOME": "/elsewhere"}, 5)
+                self.assertEqual(cold.phases["run"], 97.5)
+                self.assertEqual(seen["ASH_HAXE_URL"], frontend.url)
+                self.assertNotIn("ASH_HAXE_HOME", seen)
+                self.assertNotEqual(seen["XDG_CACHE_HOME"], str(frontend.warm_cache))
+                self.assertFalse(Path(seen["XDG_CACHE_HOME"]).exists())
+                warm = frontend.sample(execute, "warm", ["ash"], ROOT, {}, 5)
+                self.assertEqual(warm.phases["run"], 97.5)
+                self.assertEqual(seen["XDG_CACHE_HOME"], str(frontend.warm_cache))
+                self.assertNotIn("ASH_HAXE_URL", seen)
+                self.assertEqual(list((frontend.root).glob("sample-*")), [])
+                self.assertTrue(Path(frontend.archive).is_file())
+                self.assertTrue(Path(f"{frontend.archive}.sha256").is_file())
+            finally:
+                frontend.close()
+
+    def test_a_cold_sample_that_fetched_nothing_is_not_a_cold_sample(self):
+        with tempfile.TemporaryDirectory() as bundle:
+            (Path(bundle) / "haxe").write_text("")
+            frontend = haxe.Frontend(Path(bundle), None)
+
+            def execute(cmd, cwd, env, timeout):
+                Path(env["ASH_PROFILE_OUT"]).write_text(REPORT)
+                return BENCH.RunResult(0, None, "", "", 10.0, False)
+
+            try:
+                res = frontend.sample(execute, "cold", ["ash"], ROOT, {}, 5)
+                self.assertEqual(BENCH.status_for(res), BENCH.STATUS_FAIL)
+                self.assertIn("not cold", BENCH.failure_detail(res))
+            finally:
+                frontend.close()
 
 
 if __name__ == "__main__":

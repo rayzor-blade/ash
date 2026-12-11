@@ -35,6 +35,84 @@ cargo build --release -p ash_std && cargo build --release -p ash
 also defines policy variants (`hybrid-auto-P-osr`, `interp-O1`, …) for
 specific investigations; `--list` prints them.
 
+## Haxe source modes
+
+The modes above run each benchmark's `.hl` file. The `haxe` modes build the
+benchmark from its Haxe source instead. `ash run build.hxml` compiles it with
+the compiler bundle, lowers it to nAIR and runs it. These modes are not in the
+default sweep because they need a bundle.
+
+| Mode | Engine | Compiler cache |
+|---|---|---|
+| `interp-nair` | `--mode interp` | warm |
+| `hybrid-auto-nair` | `--mode hybrid` | warm |
+| `hybrid-auto-nair-eager` | `--mode jit` | warm |
+| `hybrid-auto-nair-cold` | `--mode hybrid` | cold |
+
+```sh
+./scripts/ash_bench.py --haxe-bundle path/to/unpacked-bundle \
+  --modes hybrid-auto,hybrid-auto-nair,hybrid-auto-nair-cold
+```
+
+`--haxe-bundle` takes an unpacked bundle (`scripts/package_haxe_bundle.sh`) and
+defaults to `ASH_HAXE_HOME`. The runner packs it the way a release does, so the
+cold rows start from an archive and a checksum file. `--haxe-archive` uses a
+packed bundle as it is.
+
+**Cold and warm are separate rows.** Each row has its own samples. No median
+mixes the two.
+
+- Warm is every run after the first. A private cache holds the bundle for the
+  whole sweep, and the sweep fills it once before it times anything. The
+  `--warmups` runs still happen.
+- Cold starts every sample from an empty cache and the archive. `LOCATE` then
+  covers the checksum and the unpack, and the compiler runs from files it has
+  not run before. A cold row takes no warmup run, because the run warms
+  what the sample measures. A sample that did not fetch the compiler fails the
+  row. The archive comes from disk, so the download time is not in it.
+  On macOS most of the cold `COMPILE` excess is the first run of the new `haxe`
+  binary and of the plugin. Those runs wait on the operating system and use no
+  CPU. `LOCATE` is mostly the unpack of about 2,600 small files.
+
+The runner does not control the operating system's file cache, because dropping
+it needs root. A cold sample is cold for ash's own cache only. The `.hl` modes
+have no state of their own to be cold about: every run is a fresh process, and
+the AIR disk cache applies to AOT builds only.
+
+Each process runs under `ASH_PROFILE=phases`, which costs a few clock reads and
+one file write after the program exits. The phase table that follows the main
+table splits every haxe row into these columns:
+
+| Column | Covers |
+|---|---|
+| `LOCATE` | finding the bundle in the cache, or checking and unpacking it |
+| `COMPILE` | the Haxe compiler |
+| `LOWER` | typed AST to AIR |
+| `RUN` | the program, including engine setup and tier promotion |
+| `OTHER` | the process outside those phases: start, exit, argument parsing |
+| `ENGINE` | `WALL` minus `LOCATE` and `COMPILE` |
+| `HL` | the whole-process median of the `like` mode on the `.hl` file |
+
+`ENG/HL` divides `ENGINE` by `HL`. Both sides include process start, program
+load and run, so this is the ratio to read. `RUN` alone leaves out the process
+start that the `.hl` wall time includes.
+
+Rules for these rows:
+
+- `MEDIAN` is the whole process, compiler included, so `SPEEDUP` is `-`. A
+  baseline compares a haxe row on `ENGINE`, because the Haxe compiler is not
+  ours and its spread swamps the gate.
+- Output is judged like any other row, against the checksum set or the `.hl`
+  reference. Mandelbrot returns a checksum outside the accepted pair and is
+  reported `INVALID` (git-bug `d37a92f`).
+- A program the lowerer refuses is `SKIP` with the lowerer's message. The
+  message names the construct that has no lowering, so the row turns green when
+  someone adds it. Any other failure is `FAIL`.
+- `RSS` is empty, because `time` reports the Haxe compiler's peak, which is
+  larger than the program's.
+- `TIER c/l` is empty, because `ash run build.hxml` does not carry `--jit-log`.
+  It does not carry `--jit-tier` either, so there is one hybrid row.
+
 ## Metrics
 
 **`MEDIAN` / `MIN` / `MAX` / `SD%`** — whole-process wall time in

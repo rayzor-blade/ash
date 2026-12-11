@@ -103,11 +103,10 @@ Rules for these rows:
   baseline compares a haxe row on `ENGINE`, because the Haxe compiler is not
   ours and its spread swamps the gate.
 - Output is judged like any other row, against the checksum set or the `.hl`
-  reference. Mandelbrot returns a checksum outside the accepted pair and is
-  reported `INVALID` (git-bug `d37a92f`).
+  reference.
 - A program the lowerer refuses is `SKIP` with the lowerer's message. The
-  message names the construct that has no lowering, so the row turns green when
-  someone adds it. Any other failure is `FAIL`.
+  message names the construct that has no lowering. When someone adds that
+  lowering, the row turns green. Any other failure is `FAIL`.
 - `RSS` is empty, because `time` reports the Haxe compiler's peak, which is
   larger than the program's.
 - `TIER c/l` is empty, because `ash run build.hxml` does not carry `--jit-log`.
@@ -262,7 +261,7 @@ on the result; `--no-fma` rounds every operation and matches HashLink:
 |---|---|---|---|
 | `mandelbrot_small` (298²) | `22825041` | `fused` | the default, every engine; also `clang -ffp-contract=on` |
 | `mandelbrot_small` | `22816350` | `unfused` | `--no-fma`; HashLink's JIT and the C reference at `-ffp-contract=off` |
-| `mandelbrot` (875×500) | `112798587` | `fused` | the default, every engine |
+| `mandelbrot` (875×500) | `112798515` | `fused` | the default, every engine; also `clang -ffp-contract=on` |
 | `mandelbrot` | `112790102` | `unfused` | `--no-fma`; HashLink's JIT |
 
 A checksum outside the set is `INVALID`, and a label change against a

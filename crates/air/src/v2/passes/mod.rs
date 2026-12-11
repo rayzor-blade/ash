@@ -369,10 +369,12 @@ impl<'m> PassManager<'m> {
                 Box::new(CellForwarding),
                 Box::new(DeadCellStoreElim),
                 Box::new(NullCheckElim),
+                // Before value numbering: fusion is decided per source expression, and
+                // GVN and LICM give a product several uses or move it out of its block.
+                Box::new(FmaPeephole),
                 Box::new(GlobalValueNumbering),
                 Box::new(LoopInvariantCodeMotion),
                 Box::new(RedundantGuardElim { info }),
-                Box::new(FmaPeephole),
                 Box::new(DeadCodeElim),
             ],
             OptLevel::O3 => vec![
@@ -389,10 +391,10 @@ impl<'m> PassManager<'m> {
                 Box::new(CellForwarding),
                 Box::new(DeadCellStoreElim),
                 Box::new(NullCheckElim),
+                Box::new(FmaPeephole),
                 Box::new(GlobalValueNumbering),
                 Box::new(LoopInvariantCodeMotion),
                 Box::new(RedundantGuardElim { info }),
-                Box::new(FmaPeephole),
                 Box::new(DeadCodeElim),
                 // Last: widening consumes the loop the passes above shaped,
                 // and the vector forms it emits are not what GVN, LICM or

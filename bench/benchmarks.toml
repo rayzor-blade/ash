@@ -337,7 +337,7 @@ parity_case = "Mandelbrot"
 group = "fp"
 description = "Mandelbrot 875x500, 1000 iterations. Minutes in interp mode."
 checksums = [
-  { value = "112798587", label = "fused" },
+  { value = "112798515", label = "fused" },
   { value = "112790102", label = "unfused" },
 ]
 

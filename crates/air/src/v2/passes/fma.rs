@@ -1,8 +1,11 @@
 //! The fused-multiply-add peephole.
 
-use super::{Pass, PassOptions, PassStats, compact_values};
-use crate::v2::FxHashMap;
+use super::{
+    Pass, PassOptions, PassStats, RegClaims, compact_values, handler_blocks, handler_phi_inputs,
+    param_values, privatize,
+};
 use crate::v2::ir::*;
+use crate::v2::{FxHashMap, FxHashSet};
 use anyhow::Result;
 
 /// Rewrites a float multiply feeding a single add or subtract into
@@ -41,15 +44,18 @@ use anyhow::Result;
 /// * the type is not one of the module's float types
 ///   ([`Function::float_types`]), which also makes the pass inert when
 ///   lowering had no module info;
-/// * the register of `a` or `b` is written between `m` and `u`, since the
-///   fused instruction reads them at `u`'s position;
+/// * the register of `a` or `b` is written between `m` and `u` and the
+///   operand cannot take a register of its own (a parameter, which arrives in
+///   its register, or an input of a handler phi). Otherwise the operand is
+///   moved to a fresh register, so the fused instruction reads the right
+///   value at `u`'s position whatever the source's register reuse;
 /// * for the negating forms 3 and 4, the register of `a` or `b` is the
 ///   product's own register: those forms write the negation into the register
 ///   the deleted product freed, and would clobber an operand still needed.
 ///
-/// The freed product register is exactly what the negation values reuse, so
-/// no rewrite here creates or extends a live range, and the de-SSA register
-/// assignment stays valid without any new registers.
+/// The freed product register is what the negation values reuse. An operand
+/// that was moved to a fresh register is the only value that extends a live
+/// range, and nothing else shares that register.
 pub struct FmaPeephole;
 
 #[derive(Debug, Clone, Copy)]
@@ -77,6 +83,9 @@ struct Plan {
     /// Whether the negation may reuse the register the product frees. False
     /// when a multiplicand lives there, which the negation would clobber.
     neg_reuses_product: bool,
+    /// Multiplicands whose register is written between the product and its
+    /// user: each gets a register of its own before the rewrite.
+    private: [Option<ValueId>; 2],
 }
 
 impl Pass for FmaPeephole {
@@ -90,11 +99,18 @@ impl Pass for FmaPeephole {
             return Ok(stats);
         }
         let counts = f.use_counts();
+        let params = param_values(f);
+        let handlers = handler_blocks(f);
+        let handler_inputs = handler_phi_inputs(f, &handlers);
+        let mut claims = RegClaims::build(f);
 
         for b in 0..f.blocks.len() {
-            let plans = plan_block(f, &counts, b);
+            let plans = plan_block(f, &counts, b, &params, &handler_inputs);
             if plans.is_empty() {
                 continue;
+            }
+            for v in plans.iter().flat_map(|p| p.private).flatten() {
+                privatize(f, v, &mut claims, false);
             }
             // Allocate the negation values, reusing the product's register.
             let mut plans: Vec<Plan> = plans;
@@ -196,7 +212,13 @@ fn reg_untouched_between(f: &Function, b: usize, from: usize, to: usize, reg: u3
     true
 }
 
-fn plan_block(f: &Function, counts: &[usize], b: usize) -> Vec<Plan> {
+fn plan_block(
+    f: &Function,
+    counts: &[usize],
+    b: usize,
+    params: &[bool],
+    handler_inputs: &FxHashSet<ValueId>,
+) -> Vec<Plan> {
     let instrs = &f.blocks[b].instrs;
     // Single-use float products defined in this block.
     let mut product: FxHashMap<ValueId, (usize, ValueId, ValueId)> = FxHashMap::default();
@@ -242,7 +264,19 @@ fn plan_block(f: &Function, counts: &[usize], b: usize) -> Vec<Plan> {
             };
             let prod_reg = f.value_reg(cand);
             let (ra, rbb) = (f.value_reg(ma), f.value_reg(mb));
-            if !reg_untouched_between(f, b, mk, k, ra) || !reg_untouched_between(f, b, mk, k, rbb) {
+            let mut private = [None, None];
+            let mut movable = true;
+            for (slot, v) in [ma, mb].into_iter().enumerate() {
+                if reg_untouched_between(f, b, mk, k, f.value_reg(v)) || (slot == 1 && mb == ma) {
+                    continue;
+                }
+                if params[v.idx()] || handler_inputs.contains(&v) {
+                    movable = false;
+                    break;
+                }
+                private[slot] = Some(v);
+            }
+            if !movable {
                 if std::env::var("ASH_FMA_WHY").is_ok() {
                     eprintln!("[fma] refuse {form:?}: operand reg written between mul and use");
                 }
@@ -258,6 +292,7 @@ fn plan_block(f: &Function, counts: &[usize], b: usize) -> Vec<Plan> {
                 c: other,
                 neg: None,
                 neg_reuses_product,
+                private,
             });
             consumed.push(cand);
             break;

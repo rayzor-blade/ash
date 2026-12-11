@@ -2680,6 +2680,49 @@ fn fma_refuses_when_an_operand_register_is_overwritten() {
 }
 
 #[test]
+fn fma_moves_an_overwritten_operand_to_a_register_of_its_own() {
+    // r5 = r0 + r1; r3 = r5 * r1; r5 = r2 (reuses r5); r4 = r3 + r5. The multiplicand
+    // is not a parameter, so it is moved instead of the fusion being refused.
+    let ops = vec![
+        Opcode::Add {
+            dst: Reg(5),
+            a: Reg(0),
+            b: Reg(1),
+        },
+        Opcode::Mul {
+            dst: Reg(3),
+            a: Reg(5),
+            b: Reg(1),
+        },
+        Opcode::Mov {
+            dst: Reg(5),
+            src: Reg(2),
+        },
+        Opcode::Add {
+            dst: Reg(4),
+            a: Reg(3),
+            b: Reg(5),
+        },
+        Opcode::Ret { ret: Reg(4) },
+    ];
+    let mut f = float_fn(&ops, &[t(1); 6]);
+    let stats = run_pass(&mut f, &FmaPeephole, PassOptions::default());
+    assert_eq!(stats.fused, 1, "{}", f.dump());
+    let args = [1.5, 2.5, 0.25];
+    assert_eq!(
+        eval_f64(&f, &[], &args),
+        (args[0] + args[1]).mul_add(args[1], args[2])
+    );
+    let out = serialize(&f).unwrap();
+    assert_eq!(
+        mini_eval_f64(&out.ops, &args, out.num_regs),
+        (args[0] + args[1]) * args[1] + args[2],
+        "the serialized code still reads the multiplicand, not the reused register: {}",
+        ops_text(&out.ops)
+    );
+}
+
+#[test]
 fn fma_is_inert_when_disabled() {
     let (ops, tys) = fix_float_mul_add();
     let mut f = float_fn(&ops, &tys);
@@ -2698,6 +2741,67 @@ fn fma_is_inert_when_disabled() {
     let report = pm.run(&mut f2).unwrap();
     assert_eq!(report.stats_for("fma").fused, 0);
     assert_eq!(count_instrs(&f2, |i| matches!(i, Instr::Fma { .. })), 0);
+}
+
+#[test]
+fn fma_fuses_each_expression_before_value_numbering_shares_the_products() {
+    // The loop test of Mandelbrot, `i*i + j*j`, and its body, `i*i - j*j`: the same two
+    // products in two blocks. Value numbering shares them, and a shared product has two
+    // uses, so the peephole has to decide before that happens.
+    let ops = vec![
+        Opcode::Mul {
+            dst: Reg(3),
+            a: Reg(0),
+            b: Reg(0),
+        },
+        Opcode::Mul {
+            dst: Reg(4),
+            a: Reg(1),
+            b: Reg(1),
+        },
+        Opcode::Add {
+            dst: Reg(5),
+            a: Reg(3),
+            b: Reg(4),
+        },
+        Opcode::JSLt {
+            a: Reg(5),
+            b: Reg(2),
+            offset: 1,
+        },
+        Opcode::Ret { ret: Reg(5) },
+        Opcode::Mul {
+            dst: Reg(6),
+            a: Reg(0),
+            b: Reg(0),
+        },
+        Opcode::Mul {
+            dst: Reg(7),
+            a: Reg(1),
+            b: Reg(1),
+        },
+        Opcode::Sub {
+            dst: Reg(8),
+            a: Reg(6),
+            b: Reg(7),
+        },
+        Opcode::Ret { ret: Reg(8) },
+    ];
+    let mut f = float_fn(&ops, &[t(1); 9]);
+    PassManager::new(OptLevel::O2).run(&mut f).expect("passes");
+    verify(&f).expect("verify");
+    assert_eq!(
+        count_instrs(&f, |i| matches!(i, Instr::Fma { .. })),
+        2,
+        "one fusion per source expression:\n{}",
+        f.dump()
+    );
+    assert_eq!(
+        count_instrs(&f, |i| matches!(i, Instr::BinOp { op: BinOp::Mul, .. })),
+        1,
+        "the unfused product is computed once and shared:\n{}",
+        f.dump()
+    );
 }
 
 #[test]
@@ -4500,10 +4604,10 @@ fn pass_manager_reports_per_pass_statistics() {
             "cellfwd",
             "celldse",
             "null-check-elim",
+            "fma",
             "gvn",
             "licm",
             "redundant-guard-elim",
-            "fma",
             "dce"
         ]
     );

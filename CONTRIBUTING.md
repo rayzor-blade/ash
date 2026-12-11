@@ -139,7 +139,7 @@ Every engine fuses multiply-add pairs by default and prints the same number;
 
 | | 298² | 875×500 |
 |---|---|---|
-| fused (default) | 22825041 | 112798587 |
+| fused (default) | 22825041 | 112798515 |
 | unfused (`--no-fma`, HashLink) | 22816350 | 112790102 |
 
 Any other value is a wrong answer from some tier. Source for the C

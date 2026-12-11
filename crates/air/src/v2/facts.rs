@@ -7,6 +7,8 @@
 //! they are empty for a function lowered from bytecode: an absent fact means "unknown", which
 //! every query reads as the old, conservative answer.
 
+use std::sync::Arc;
+
 use super::analysis::{AliasClass, write_class};
 use super::ir::{Function, Instr, TypeRef};
 use crate::v2::{FxHashMap, FxHashSet};
@@ -110,6 +112,85 @@ pub struct CallSummary {
     pub writes: Footprint,
 }
 
+/// A set of fields, by declaring class type and field index, that the functions with the same
+/// set share: each holds a pointer to one table, and a function that changes its own takes a
+/// private copy first.
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[derive(Debug, Clone, Default)]
+pub struct FieldSet(Option<Arc<FxHashSet<(TypeRef, usize)>>>);
+
+impl FieldSet {
+    pub fn contains(&self, key: &(TypeRef, usize)) -> bool {
+        self.0.as_ref().is_some_and(|s| s.contains(key))
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.as_ref().is_none_or(|s| s.is_empty())
+    }
+
+    pub fn len(&self) -> usize {
+        self.0.as_ref().map_or(0, |s| s.len())
+    }
+
+    /// Slots in the table, the part of its storage that does not depend on what it holds.
+    pub fn capacity(&self) -> usize {
+        self.0.as_ref().map_or(0, |s| s.capacity())
+    }
+
+    /// True when both sets are the same table, not two tables that hold the same fields.
+    pub fn shares_table_with(&self, other: &FieldSet) -> bool {
+        match (&self.0, &other.0) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            _ => false,
+        }
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &(TypeRef, usize)> {
+        self.0.iter().flat_map(|s| s.iter())
+    }
+
+    /// Adds a field; true when it was not there. Copies the table first when others share it.
+    pub fn insert(&mut self, key: (TypeRef, usize)) -> bool {
+        Arc::make_mut(self.0.get_or_insert_with(Default::default)).insert(key)
+    }
+
+    /// Keeps the fields that `other` has too. Nothing is copied when every field stays.
+    pub fn intersect(&mut self, other: &FieldSet) {
+        let Some(mine) = &mut self.0 else { return };
+        if other.0.as_ref().is_some_and(|o| Arc::ptr_eq(mine, o)) {
+            return;
+        }
+        if mine.iter().all(|k| other.contains(k)) {
+            return;
+        }
+        Arc::make_mut(mine).retain(|k| other.contains(k));
+    }
+}
+
+impl From<FxHashSet<(TypeRef, usize)>> for FieldSet {
+    fn from(set: FxHashSet<(TypeRef, usize)>) -> FieldSet {
+        FieldSet(Some(Arc::new(set)))
+    }
+}
+
+impl From<Arc<FxHashSet<(TypeRef, usize)>>> for FieldSet {
+    fn from(set: Arc<FxHashSet<(TypeRef, usize)>>) -> FieldSet {
+        FieldSet(Some(set))
+    }
+}
+
+/// Equal as sets, whether or not they share a table.
+impl PartialEq for FieldSet {
+    fn eq(&self, other: &FieldSet) -> bool {
+        match (&self.0, &other.0) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b) || a == b,
+            _ => self.is_empty() && other.is_empty(),
+        }
+    }
+}
+
+impl Eq for FieldSet {}
+
 /// The facts a function carries, as the front end that lowered it learned them.
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -123,7 +204,7 @@ pub struct Facts {
     /// that nothing running during it can: they are written only while their object is being
     /// constructed, and not by the function itself. A load of one is the same wherever the object
     /// is visible, so no store and no call moves or invalidates it.
-    pub immutable: FxHashSet<(TypeRef, usize)>,
+    pub immutable: FieldSet,
 }
 
 impl Facts {
@@ -159,7 +240,7 @@ impl Facts {
     /// immutable in the result only if it is in both: the copied body may be the constructor that
     /// writes it, and a body that says nothing says nothing.
     pub fn merge(&mut self, other: &Facts) {
-        self.immutable.retain(|k| other.immutable.contains(k));
+        self.immutable.intersect(&other.immutable);
         for (findex, s) in &other.calls {
             self.calls
                 .entry(*findex)

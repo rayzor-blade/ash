@@ -175,9 +175,9 @@ fn tables(module: &Module) -> DecodedBytecode {
     bc.ints = module.ints.clone();
     bc.floats = module.floats.clone();
     // the strings the functions index come first, so their indexes stand
-    bc.strings = module.strings.clone();
+    let mut strings = module.strings.clone();
     // every name the file spells goes through the string table
-    for t in &bc.types.clone() {
+    for t in &bc.types {
         let mut names: Vec<&str> = Vec::new();
         if let Some(o) = &t.obj {
             names.push(&o.name);
@@ -195,14 +195,15 @@ fn tables(module: &Module) -> DecodedBytecode {
             names.push(a);
         }
         for name in names {
-            intern(&mut bc.strings, name);
+            intern(&mut strings, name);
         }
     }
     for n in &module.natives {
         for text in [&n.lib, &n.name] {
-            intern(&mut bc.strings, text);
+            intern(&mut strings, text);
         }
     }
+    bc.strings = strings;
     for n in &module.natives {
         bc.natives.push(HLNative {
             lib: n.lib.clone(),
@@ -281,53 +282,41 @@ pub struct Program {
 }
 
 /// The program `lowered` is, which starts in the function `entry`.
-pub fn program(module: &Module, lowered: &[Lowered], entry: u32) -> Result<Program> {
+pub fn program(module: &Module, lowered: Vec<Lowered>, entry: u32) -> Result<Program> {
     program_with(module, lowered, entry, true)
 }
 
 /// [`program`], with the facts the front end attached to the functions kept or taken off.
 pub fn program_with(
     module: &Module,
-    lowered: &[Lowered],
+    mut lowered: Vec<Lowered>,
     entry: u32,
     facts: bool,
 ) -> Result<Program> {
     let mut bc = tables(module);
     let floats = float_types(module);
-    let mut bodies = Vec::new();
-    let mut fixed = Vec::new();
-    for l in lowered {
-        let mut function = l.function.clone();
-        function.float_types = floats.clone();
-        function.float_types_known = true;
-        let (shape, air) = AirBody::of(&function);
+    for l in &mut lowered {
+        l.function.float_types = floats.clone();
+        l.function.float_types_known = true;
+        let (shape, air) = AirBody::of(&l.function);
         let mut f = HLFunction::defined_by_air(shape, air);
         f.type_ = TypeRef(l.sig);
         f.findex = l.findex as i32;
-        f.regs = function
+        f.regs = l
+            .function
             .reg_types
             .iter()
             .map(|t| TypeRef(t.0 as usize))
             .collect();
         bc.functions.push(f);
-        fixed.push(Lowered {
-            name: l.name.clone(),
-            findex: l.findex,
-            sig: l.sig,
-            function,
-            ctor_of: l.ctor_of,
-        });
     }
-    let mut nair = ash_nair::info::NairModule::new(module, &fixed);
-    if !facts {
-        nair = nair.without_facts();
-    }
-    for l in &fixed {
-        bodies.push((l.findex as usize, &l.function));
-    }
+    let bodies: Vec<_> = lowered
+        .iter()
+        .map(|l| (l.findex as usize, &l.function))
+        .collect();
     bc.note_air_bodies(&bodies);
     bc.entrypoint = entry;
-    let names = fixed
+    let names = lowered
         .iter()
         .map(|l| (l.findex, l.name.clone()))
         .chain(
@@ -337,6 +326,10 @@ pub fn program_with(
                 .map(|n| (n.findex, format!("{}@{}", n.lib, n.name))),
         )
         .collect();
+    let mut nair = ash_nair::info::NairModule::from_lowered(module, lowered);
+    if !facts {
+        nair = nair.without_facts();
+    }
     Ok(Program {
         names,
         bytecode: bc,

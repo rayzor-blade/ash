@@ -56,6 +56,8 @@ fn main() {
             std::process::exit(1);
         }
     };
+    // the program owns what it needs; nothing reads the file again
+    drop(bytes);
     // `NAIR_RUN_TIMES=1` says how long lowering the typed program took, which a file never costs
     if std::env::var_os("NAIR_RUN_TIMES").is_some() {
         eprintln!(

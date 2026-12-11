@@ -4,11 +4,12 @@
 //! optimized with them directly: the inliner copies the lowered callees (`CalleeBody::Air`), and
 //! no bytecode is involved.
 
-use air::v2::facts::{self, CallSummary, Summaries};
+use air::v2::facts::{self, CallSummary, FieldSet, Summaries};
 use air::v2::ir::{Function, Instr, TypeRef};
 use air::v2::module::{CalleeBody, FunSig, ModuleInfo, NativeImport, TypeKind};
 use air::v2::passes::{OptLevel, PassManager, PassOptions, PassReport};
 use air::v2::{FxHashMap, FxHashSet};
+use std::sync::Arc;
 
 use crate::hl::HlType;
 use crate::lower::{Lowered, Module};
@@ -25,13 +26,19 @@ pub struct NairModule {
     sigs: FxHashMap<usize, FunSig>,
     names: FxHashMap<usize, String>,
     /// The fields nothing in the function writes and nothing it runs can, by function.
-    immutable: FxHashMap<usize, FxHashSet<(TypeRef, usize)>>,
+    immutable: FxHashMap<usize, FieldSet>,
     summaries: Summaries,
 }
 
 impl NairModule {
-    /// A snapshot of the module as lowered: the callees are the unoptimized bodies.
+    /// A snapshot of the module as lowered: the callees are the unoptimized bodies. It copies the
+    /// functions; [`NairModule::from_lowered`] takes them.
     pub fn new(module: &Module, lowered: &[Lowered]) -> NairModule {
+        NairModule::from_lowered(module, lowered.to_vec())
+    }
+
+    /// [`NairModule::new`], keeping the functions it is given as the callee bodies.
+    pub fn from_lowered(module: &Module, lowered: Vec<Lowered>) -> NairModule {
         let types = module.types.table.types.clone();
         let mut natives = FxHashMap::default();
         for n in &module.natives {
@@ -49,16 +56,24 @@ impl NairModule {
                 );
             }
         }
-        let immutable = immutable_by_function(module, lowered);
-        let mut callees: FxHashMap<usize, Function> = lowered
-            .iter()
-            .map(|l| {
-                (
-                    l.findex as usize,
-                    l.function.clone().with_findex(l.findex as usize),
-                )
-            })
-            .collect();
+        let immutable = immutable_by_function(module, &lowered);
+        let mut sigs = FxHashMap::default();
+        let mut names = FxHashMap::default();
+        let mut callees: FxHashMap<usize, Function> = FxHashMap::default();
+        for l in lowered {
+            let findex = l.findex as usize;
+            if let HlType::Fun(args, ret) = &types[l.sig] {
+                sigs.insert(
+                    findex,
+                    FunSig {
+                        args: args.iter().map(|a| TypeRef(*a as u32)).collect(),
+                        ret: TypeRef(*ret as u32),
+                    },
+                );
+            }
+            names.insert(findex, l.name);
+            callees.insert(findex, l.function.with_findex(findex));
+        }
         for (i, f) in callees.iter_mut() {
             f.facts.immutable = immutable.get(i).cloned().unwrap_or_default();
             // the pool may have grown since the function was lowered; see `Module::lower_all`
@@ -70,18 +85,6 @@ impl NairModule {
             facts::summarize_with(callees.iter().map(|(i, f)| (*i, f)), &module.table_calls);
         for f in callees.values_mut() {
             facts::attach_all(f, &summaries);
-        }
-        let mut sigs = FxHashMap::default();
-        for l in lowered {
-            if let HlType::Fun(args, ret) = &types[l.sig] {
-                sigs.insert(
-                    l.findex as usize,
-                    FunSig {
-                        args: args.iter().map(|a| TypeRef(*a as u32)).collect(),
-                        ret: TypeRef(*ret as u32),
-                    },
-                );
-            }
         }
         NairModule {
             ints: module.ints.clone(),
@@ -97,10 +100,7 @@ impl NairModule {
             callees,
             sigs,
             immutable,
-            names: lowered
-                .iter()
-                .map(|l| (l.findex as usize, l.name.clone()))
-                .collect(),
+            names,
             summaries,
         }
     }
@@ -119,7 +119,7 @@ impl NairModule {
 
     /// The fields that nothing in the function writes, and nothing it runs can, because they
     /// are written only while their object is built: by declaring class type and index.
-    pub fn immutable_fields_of(&self, findex: usize) -> Option<&FxHashSet<(TypeRef, usize)>> {
+    pub fn immutable_fields_of(&self, findex: usize) -> Option<&FieldSet> {
         self.immutable.get(&findex)
     }
 
@@ -239,10 +239,8 @@ impl ModuleInfo for NairModule {
 
 /// For each lowered function, the fields it may treat as fixed: those the program writes only
 /// while their object is built, except the ones the function itself builds, which it writes.
-fn immutable_by_function(
-    module: &Module,
-    lowered: &[Lowered],
-) -> FxHashMap<usize, FxHashSet<(TypeRef, usize)>> {
+/// Functions with the same set share one table.
+fn immutable_by_function(module: &Module, lowered: &[Lowered]) -> FxHashMap<usize, FieldSet> {
     let tast = module.types.tast();
     let mut by_class: FxHashMap<u32, Vec<(TypeRef, usize)>> = FxHashMap::default();
     for field in crate::immutable::immutable_fields(tast) {
@@ -255,19 +253,34 @@ fn immutable_by_function(
                 .push((TypeRef(slot.owner as u32), slot.index as usize));
         }
     }
-    let all: FxHashSet<(TypeRef, usize)> = by_class.values().flatten().copied().collect();
+    let all: Arc<FxHashSet<(TypeRef, usize)>> =
+        Arc::new(by_class.values().flatten().copied().collect());
+    let mut by_ctor: FxHashMap<u32, FieldSet> = FxHashMap::default();
     lowered
         .iter()
         .map(|l| {
-            let mut set = all.clone();
-            // a constructor writes the fields of its class and of the classes above it
-            let mut at = l.ctor_of;
-            while let Some(class) = at {
-                for key in by_class.get(&class).into_iter().flatten() {
-                    set.remove(key);
-                }
-                at = module.types.superclass(class);
-            }
+            let set = match l.ctor_of {
+                None => FieldSet::from(all.clone()),
+                Some(class) => by_ctor
+                    .entry(class)
+                    .or_insert_with(|| {
+                        let mut set = (*all).clone();
+                        // a constructor writes the fields of its class and of the classes above it
+                        let mut at = Some(class);
+                        while let Some(class) = at {
+                            for key in by_class.get(&class).into_iter().flatten() {
+                                set.remove(key);
+                            }
+                            at = module.types.superclass(class);
+                        }
+                        if set.len() == all.len() {
+                            FieldSet::from(all.clone())
+                        } else {
+                            FieldSet::from(set)
+                        }
+                    })
+                    .clone(),
+            };
             (l.findex as usize, set)
         })
         .collect()

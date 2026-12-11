@@ -81,7 +81,7 @@ pub fn compile_with(tast_bytes: &[u8], entry: &str, facts: bool) -> crate::Resul
             }
         }
     }
-    crate::program_with(&module, &lowered, start, facts)
+    crate::program_with(&module, lowered, start, facts)
 }
 
 /// How much of the runtime's ladder the program runs on.

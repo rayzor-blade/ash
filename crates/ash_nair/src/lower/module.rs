@@ -12,6 +12,7 @@ use crate::build::TypeBuilder;
 use crate::hl::{EnumType, HlType, TypeIx};
 
 /// A lowered function and where it belongs in the module.
+#[derive(Clone)]
 pub struct Lowered {
     pub name: String,
     pub findex: u32,

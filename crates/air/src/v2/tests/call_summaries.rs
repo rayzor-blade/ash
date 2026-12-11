@@ -2,8 +2,8 @@
 //! solved over direct calls and used by the passes that move or reuse loads.
 
 use super::*;
-use crate::v2::FxHashMap;
-use crate::v2::facts::{CallSummary, Facts, Footprint, attach, summarize};
+use crate::v2::facts::{CallSummary, Facts, FieldSet, Footprint, attach, summarize};
+use crate::v2::{FxHashMap, FxHashSet};
 
 fn summary(classes: &[AliasClass]) -> CallSummary {
     CallSummary {
@@ -514,4 +514,67 @@ fn merging_facts_keeps_a_field_immutable_only_if_both_sides_say_so() {
     // a body that says nothing says nothing
     mine.merge(&Facts::default());
     assert!(mine.immutable.is_empty());
+}
+
+// ---- fields shared between functions
+
+fn fields(keys: &[usize]) -> FieldSet {
+    keys.iter()
+        .map(|k| (TypeRef(1), *k))
+        .collect::<FxHashSet<_>>()
+        .into()
+}
+
+#[test]
+fn a_function_that_adds_a_field_leaves_the_functions_that_share_the_table() {
+    let a = fields(&[1, 2]);
+    let mut b = a.clone();
+    assert!(b.shares_table_with(&a));
+    assert!(b.insert((TypeRef(1), 3)));
+    assert!(!b.shares_table_with(&a));
+    assert_eq!((a.len(), b.len()), (2, 3));
+    assert!(!a.contains(&(TypeRef(1), 3)));
+}
+
+#[test]
+fn merging_a_body_with_the_same_fields_copies_nothing() {
+    let mut mine = Facts {
+        immutable: fields(&[1, 2]),
+        ..Facts::default()
+    };
+    let mut theirs = Facts {
+        immutable: mine.immutable.clone(),
+        ..Facts::default()
+    };
+    mine.merge(&theirs);
+    assert!(mine.immutable.shares_table_with(&theirs.immutable));
+    // equal fields in another table: still nothing is dropped, and nothing is copied
+    theirs.immutable = fields(&[1, 2, 3]);
+    let before = mine.immutable.clone();
+    mine.merge(&theirs);
+    assert!(mine.immutable.shares_table_with(&before));
+}
+
+#[test]
+fn merging_a_body_with_fewer_fields_leaves_the_sharers_alone() {
+    let shared = fields(&[1, 2, 3]);
+    let mut mine = Facts {
+        immutable: shared.clone(),
+        ..Facts::default()
+    };
+    let theirs = Facts {
+        immutable: fields(&[2]),
+        ..Facts::default()
+    };
+    mine.merge(&theirs);
+    assert_eq!(mine.immutable, fields(&[2]));
+    assert_eq!(shared, fields(&[1, 2, 3]));
+}
+
+#[test]
+fn sets_are_equal_by_their_fields_not_their_table() {
+    assert_eq!(fields(&[1, 2]), fields(&[2, 1]));
+    assert_ne!(fields(&[1, 2]), fields(&[1]));
+    assert_eq!(FieldSet::default(), fields(&[]));
+    assert!(FieldSet::default().is_empty());
 }

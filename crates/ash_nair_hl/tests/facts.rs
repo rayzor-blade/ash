@@ -40,7 +40,7 @@ fn loads_left(bytes: &[u8], facts: bool) -> usize {
     let run = module.types.declared_field(acc, "run").expect("Acc.run");
     let lowered = module.lower_all(&[run]).expect("the program lowers");
     let findex = lowered.iter().find(|l| l.name == "Acc.run").unwrap().findex;
-    let program = ash_nair_hl::program_with(&module, &lowered, findex, facts).expect("a program");
+    let program = ash_nair_hl::program_with(&module, lowered, findex, facts).expect("a program");
     let bytecode = Arc::new(program.bytecode);
     let _overlay = install_overlay(&bytecode, program.module.clone());
     let engines = AshModule::new(&bytecode);

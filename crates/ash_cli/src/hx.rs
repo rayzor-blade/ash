@@ -156,13 +156,23 @@ fn cache_dir() -> Result<PathBuf> {
         .join(target()?))
 }
 
+/// The release a bundle is on: the tag of a versioned ash, or the rolling `nightly` release for
+/// a nightly build, which rebuilds the bundles with the binaries.
+fn release_tag(version: &str) -> String {
+    if version.starts_with("nightly") {
+        "nightly".to_owned()
+    } else {
+        format!("v{version}")
+    }
+}
+
 fn bundle_url() -> Result<String> {
     if let Ok(url) = std::env::var("ASH_HAXE_URL") {
         return Ok(url);
     }
     Ok(format!(
-        "https://github.com/rayzor-blade/ash/releases/download/v{}/ash-haxe-{}.tar.gz",
-        env!("ASH_BUILD_VERSION"),
+        "https://github.com/rayzor-blade/ash/releases/download/{}/ash-haxe-{}.tar.gz",
+        release_tag(env!("ASH_BUILD_VERSION")),
         target()?
     ))
 }
@@ -348,6 +358,12 @@ mod tests {
         std::fs::write(dir.join("haxe"), "").unwrap();
         assert!(Compiler::at(&dir).is_ok());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_nightly_build_reads_the_rolling_release() {
+        assert_eq!(release_tag("0.1.28"), "v0.1.28");
+        assert_eq!(release_tag("nightly-20261211-abc1234"), "nightly");
     }
 
     #[test]

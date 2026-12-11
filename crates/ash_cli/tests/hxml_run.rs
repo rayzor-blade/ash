@@ -5,6 +5,7 @@
 mod common;
 
 use common::ash_cli_bin;
+use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -140,4 +141,98 @@ fn a_build_file_for_another_target_is_refused_before_the_compiler_runs() {
     assert!(!output.status.success());
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("-hl"), "{stderr}");
+}
+
+/// The bundle at `home` packed as a release asset in `dir`, with the checksum file beside it.
+/// Returns the file URL `ash` downloads it from.
+fn serve(home: &str, dir: &Path, digest: Option<&str>) -> String {
+    let archive = dir.join("ash-haxe.tar.gz");
+    let status = Command::new("tar")
+        .arg("-czf")
+        .arg(&archive)
+        .arg("-C")
+        .arg(home)
+        .arg(".")
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let real = format!("{:x}", Sha256::digest(std::fs::read(&archive).unwrap()));
+    let line = format!("{}  ash-haxe.tar.gz\n", digest.unwrap_or(&real));
+    std::fs::write(dir.join("ash-haxe.tar.gz.sha256"), line).unwrap();
+    format!("file://{}", archive.display())
+}
+
+/// `ash run <hxml>` with no bundle named, so it has to fetch one: from `url`, into `cache`.
+fn ash_run_fetching(url: &str, cache: &Path, hxml: &Path) -> Output {
+    Command::new(ash_cli_bin())
+        .arg("run")
+        .arg(hxml)
+        .env_remove("ASH_HAXE_HOME")
+        .env("ASH_HAXE_URL", url)
+        .env("XDG_CACHE_HOME", cache)
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn the_compiler_is_fetched_once_and_then_read_from_the_cache() {
+    let Some(home) = bundle() else { return };
+    let (served, cache, dir) = (
+        tempfile::tempdir().unwrap(),
+        tempfile::tempdir().unwrap(),
+        tempfile::tempdir().unwrap(),
+    );
+    let url = serve(&home, served.path(), None);
+    let hxml = project(dir.path(), MAIN);
+    let first = ash_run_fetching(&url, cache.path(), &hxml);
+    assert!(first.status.success(), "{first:?}");
+    assert_eq!(stdout(&first), "sum 45 args 0\n");
+    assert!(String::from_utf8_lossy(&first.stderr).contains("fetching the Haxe compiler"));
+    // nothing but the unpacked bundle is left in the cache
+    let kept: Vec<_> = walk(cache.path())
+        .into_iter()
+        .filter(|p| p.ends_with(".complete"))
+        .collect();
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    assert!(!walk(cache.path()).iter().any(|p| p.contains(".fetch-")));
+    // the second run needs no download
+    drop(served);
+    let second = ash_run_fetching(&url, cache.path(), &hxml);
+    assert!(second.status.success(), "{second:?}");
+    assert_eq!(stdout(&second), "sum 45 args 0\n");
+    assert!(!String::from_utf8_lossy(&second.stderr).contains("fetching"));
+}
+
+#[test]
+fn a_download_that_does_not_match_its_checksum_is_refused_and_not_kept() {
+    let Some(home) = bundle() else { return };
+    let (served, cache, dir) = (
+        tempfile::tempdir().unwrap(),
+        tempfile::tempdir().unwrap(),
+        tempfile::tempdir().unwrap(),
+    );
+    let url = serve(&home, served.path(), Some(&"0".repeat(64)));
+    let hxml = project(dir.path(), MAIN);
+    let output = ash_run_fetching(&url, cache.path(), &hxml);
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("does not match its checksum"), "{stderr}");
+    assert!(stdout(&output).is_empty());
+    assert!(!walk(cache.path()).iter().any(|p| p.ends_with(".complete")));
+}
+
+/// Every path under `dir`, as text.
+fn walk(dir: &Path) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        for e in std::fs::read_dir(&d).unwrap().flatten() {
+            let p = e.path();
+            out.push(p.display().to_string());
+            if p.is_dir() {
+                stack.push(p);
+            }
+        }
+    }
+    out
 }

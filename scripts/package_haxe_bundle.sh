@@ -73,8 +73,12 @@ if [[ "$LOCAL" == 0 ]]; then
         install_name_tool -change "$dep" "@executable_path/lib/$name" "$macho"
       done < <(otool -L "$macho" | awk 'NR>1 {print $1}')
     done
+    # a compiler linked statically has nothing to bundle
+    rmdir "$DIST/lib" 2>/dev/null || true
     # rewriting load commands invalidates the signature
-    for macho in "$DIST/haxe" "$DIST"/lib/*; do codesign --force -s - "$macho"; done
+    for macho in "$DIST/haxe" "$DIST"/lib/*; do
+      if [[ -e "$macho" ]]; then codesign --force -s - "$macho"; fi
+    done
   else
     if ldd "$DIST/haxe" | grep -E "libpcre2|libmbedtls|libmbedx509|libmbedcrypto" >&2; then
       echo "error: the compiler links libraries a stock machine lacks; build it with STATICLINK=1" >&2
@@ -99,5 +103,5 @@ echo "checked: the compiler loads the plugin and writes a TAST file"
 
 mkdir -p "$OUT"
 tar -czf "$OUT/ash-haxe-$TARGET.tar.gz" -C "$DIST" .
-( cd "$OUT" && shasum -a 256 "ash-haxe-$TARGET.tar.gz" > "ash-haxe-$TARGET.tar.gz.sha256" )
+( cd "$OUT" && if command -v sha256sum >/dev/null; then sha256sum "ash-haxe-$TARGET.tar.gz"; else shasum -a 256 "ash-haxe-$TARGET.tar.gz"; fi > "ash-haxe-$TARGET.tar.gz.sha256" )
 echo "wrote $OUT/ash-haxe-$TARGET.tar.gz"

@@ -1,0 +1,73 @@
+name: haxe bundle
+
+# The Haxe compiler and the ash_tast plugin, packed once per release target for
+# `ash run build.hxml` (scripts/build_haxe_bundle.sh). The plugin is native code
+# loaded into the compiler it was built with, so the two ship as one bundle. The
+# release workflow calls this and publishes the bundles with the release; a change
+# to the plugin or to these scripts builds them here first, so a break shows up
+# before a release.
+
+on:
+  workflow_call:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - crates/ash_tast/ocaml/**
+      - scripts/build_haxe_bundle.sh
+      - scripts/package_haxe_bundle.sh
+      - .github/workflows/haxe_bundle.yml
+
+permissions:
+  contents: read
+
+jobs:
+  bundle:
+    name: bundle (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            target: linux-x86_64
+          - os: ubuntu-24.04-arm
+            target: linux-aarch64
+          - os: macos-15
+            target: macos-aarch64
+          - os: macos-15-intel
+            target: macos-x86_64
+    steps:
+      - uses: actions/checkout@v4
+
+      # neko: an opam package of Haxe's dependencies runs `neko -version`.
+      # pcre2 and mbedtls are built from source by the script, which Haxe 4.3.6
+      # needs at version 2.
+      - name: System packages
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake zlib1g-dev pkg-config m4 neko
+
+      - name: System packages
+        if: runner.os == 'macOS'
+        run: brew install cmake pkgconf neko
+
+      - uses: ocaml/setup-ocaml@v3
+        with:
+          ocaml-compiler: "5.1.1"
+
+      - name: Build the bundle
+        env:
+          ASH_HAXE_CI: "1"
+        run: scripts/build_haxe_bundle.sh "${{ matrix.target }}" dist
+
+      # Named ash-* so the release workflow's download picks it up with the
+      # tarballs; the checksum is what `ash run` verifies the download against.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ash-haxe-${{ matrix.target }}
+          path: |
+            dist/ash-haxe-${{ matrix.target }}.tar.gz
+            dist/ash-haxe-${{ matrix.target }}.tar.gz.sha256
+          if-no-files-found: error

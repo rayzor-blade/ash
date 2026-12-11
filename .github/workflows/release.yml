@@ -668,9 +668,15 @@ jobs:
             dist/ash_future-${{ matrix.target }}.lib
           if-no-files-found: error        
 
+  # The Haxe compiler `ash run build.hxml` fetches, one bundle per platform. Its
+  # artifacts are named ash-haxe-<target>, so the download in `publish` takes them
+  # with the tarballs.
+  haxe-bundle:
+    uses: ./.github/workflows/haxe_bundle.yml
+
   publish:
     name: Publish release
-    needs: [wasm-assets, ios-assets, android-assets, desktop-assets, build, windows]
+    needs: [wasm-assets, ios-assets, android-assets, desktop-assets, build, windows, haxe-bundle]
 
     # `always()` so one platform failing still publishes the others -- the
     # "at least one tarball" step below is what makes an empty release an
@@ -707,6 +713,16 @@ jobs:
             echo "::warning::incomplete platform build; no ash-future haxelib ZIP"
           fi
 
+      # A release without a bundle still runs `ash file.hl`; only `ash run build.hxml`
+      # on that platform has nothing to fetch.
+      - name: Check the Haxe compiler bundles
+        run: |
+          for t in linux-x86_64 linux-aarch64 macos-aarch64 macos-x86_64; do
+            for f in "dist/ash-haxe-$t.tar.gz" "dist/ash-haxe-$t.tar.gz.sha256"; do
+              [ -f "$f" ] || echo "::warning::missing $f; ash run build.hxml cannot fetch its compiler on $t"
+            done
+          done
+
       - name: Require at least one tarball
         run: |
           ls -la dist/ || true
@@ -724,6 +740,7 @@ jobs:
         with:
           files: |
             dist/*.tar.gz
+            dist/*.tar.gz.sha256
             dist/*.hdll
             dist/*.lib
             dist/*.zip
@@ -743,6 +760,7 @@ jobs:
             superseded by the next versioned release.
           files: |
             dist/*.tar.gz
+            dist/*.tar.gz.sha256
             dist/*.hdll
             dist/*.lib
             dist/*.zip

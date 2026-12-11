@@ -74,13 +74,22 @@ pub fn run(hxml: &Path, program_args: &[String], how: Run) -> Result<()> {
     let text = std::fs::read_to_string(hxml)
         .with_context(|| format!("could not read {}", hxml.display()))?;
     let build = read_build(&text)?;
-    let compiler = Compiler::locate(
-        env!("ASH_BUILD_VERSION"),
-        ash_core::air_disk_cache::user_cache_dir().as_deref(),
-    )?;
-    let bytes = compile(&compiler, hxml)?;
-    let program =
-        ash_nair_hl::run::compile_with(&bytes, &build.entry, true).map_err(|e| anyhow!("{e}"))?;
+    // The phases `ASH_PROFILE=phases` reports: what the command spends before the program runs.
+    let compiler = {
+        let _p = ash_core::profile::scope("haxe locate");
+        Compiler::locate(
+            env!("ASH_BUILD_VERSION"),
+            ash_core::air_disk_cache::user_cache_dir().as_deref(),
+        )?
+    };
+    let bytes = {
+        let _p = ash_core::profile::scope("haxe compile");
+        compile(&compiler, hxml)?
+    };
+    let program = {
+        let _p = ash_core::profile::scope("nair lower");
+        ash_nair_hl::run::compile_with(&bytes, &build.entry, true).map_err(|e| anyhow!("{e}"))?
+    };
     drop(bytes);
     crate::hand_program_its_argv(hxml, program_args)?;
     let beside = match hxml.parent() {

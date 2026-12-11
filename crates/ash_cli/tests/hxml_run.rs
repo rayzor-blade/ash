@@ -135,6 +135,35 @@ fn the_fma_flag_reaches_a_build_file_run() {
 }
 
 #[test]
+fn the_phases_of_a_build_file_run_are_reported() {
+    let Some(home) = bundle() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let hxml = project(dir.path(), MAIN);
+    let report = dir.path().join("phases.txt");
+    let output = Command::new(ash_cli_bin())
+        .arg("run")
+        .arg(&hxml)
+        .env("ASH_HAXE_HOME", &home)
+        .env("ASH_PROFILE", "phases")
+        .env("ASH_PROFILE_OUT", &report)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let text = std::fs::read_to_string(&report).unwrap();
+    for phase in ["haxe locate", "haxe compile", "nair lower", "run"] {
+        let named = |line: &&str| {
+            line.trim_start()
+                .strip_prefix(phase)
+                .is_some_and(|rest| rest.starts_with(' '))
+        };
+        assert!(
+            text.lines().any(|l| named(&l)),
+            "no {phase} phase in:\n{text}"
+        );
+    }
+}
+
+#[test]
 fn a_compile_error_is_the_compilers_and_nothing_runs() {
     let Some(home) = bundle() else { return };
     let dir = tempfile::tempdir().unwrap();

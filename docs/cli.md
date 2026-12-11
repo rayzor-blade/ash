@@ -47,6 +47,10 @@ A compile error is the compiler's own message, and nothing runs. The
 execution options in the next section apply, except that the promotion
 thresholds are the `application` preset's.
 
+To see where the time goes, run `ASH_PROFILE=phases ash run build.hxml`. The
+report lists `haxe locate` (finding the compiler), `haxe compile`, `nair lower`
+(preparing the program for the runtime) and `run`.
+
 ## Execution
 
 | Option | Values | Default | |

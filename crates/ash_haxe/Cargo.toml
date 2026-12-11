@@ -1,0 +1,11 @@
+[package]
+name = "ash_haxe"
+version = "0.1.0"
+edition = "2024"
+authors = ["Damilare Akinlaja <dreakinlaja@gmail.com>"]
+license = "MIT"
+description = "Finds, fetches and runs the Haxe compiler bundle that ash and its tests compile Haxe programs with"
+
+[dependencies]
+anyhow = { workspace = true }
+sha2 = "0.10"

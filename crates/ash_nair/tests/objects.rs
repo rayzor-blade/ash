@@ -37,7 +37,7 @@ fn by_name<'l>(done: &'l [Lowered], name: &str) -> &'l Lowered {
 #[test]
 fn objects_lower_run_and_let_a_summarized_call_keep_a_load_out_of_the_loop() {
     let Some(compiler) = common::native_haxe() else {
-        eprintln!("skipped: set ASH_HAXE_NATIVE to a haxe with the ash_tast plugin built");
+        eprintln!("skipped: set ASH_HAXE_HOME to a Haxe compiler bundle");
         return;
     };
     let bytes = common::export(&compiler, "tests/objects", "objects");

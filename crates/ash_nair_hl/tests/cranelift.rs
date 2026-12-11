@@ -2,7 +2,7 @@
 //! the functions arrive as AIR, the module answers what the code generator asks of it, and the
 //! compiled kernels give the answers the source means, before and after the AIR passes.
 //!
-//! Needs the Haxe with the `ash_tast` plugin (`ASH_HAXE_NATIVE`). Skipped without it.
+//! Needs the Haxe compiler bundle (`ASH_HAXE_HOME`). Skipped without it.
 
 mod common;
 
@@ -191,7 +191,7 @@ fn check(compiled: &Compiled, entry: &dyn Fn(&str) -> usize, what: &str) {
 #[test]
 fn numeric_kernels_compile_to_machine_code_from_ir_alone_and_compute_what_the_source_means() {
     let Some(compiler) = common::native_haxe() else {
-        eprintln!("skipped: set ASH_HAXE_NATIVE to a haxe with the ash_tast plugin built");
+        eprintln!("skipped: set ASH_HAXE_HOME to a Haxe compiler bundle");
         return;
     };
     // the runtime the compiled code calls into (the poll at a loop header)

@@ -38,7 +38,7 @@ fn null_tests(f: &Function) -> (usize, usize) {
 #[test]
 fn null_constants_and_tests_lower_and_the_lists_and_trees_come_out_right() {
     let Some(compiler) = common::native_haxe() else {
-        eprintln!("skipped: set ASH_HAXE_NATIVE to a haxe with the ash_tast plugin built");
+        eprintln!("skipped: set ASH_HAXE_HOME to a Haxe compiler bundle");
         return;
     };
     let bytes = common::export(&compiler, "tests/nulls", "nulls");

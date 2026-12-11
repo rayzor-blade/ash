@@ -27,7 +27,7 @@ ash_core = { path = "../ash", default-features = false, features = ["embedded-ru
 ash_interp = { path = "../ash_interp", default-features = false }
 # `ash run build.hxml` runs a Haxe program through nAIR.
 ash_nair_hl = { path = "../ash_nair_hl", default-features = false }
-sha2 = "0.10"
+ash_haxe = { path = "../ash_haxe" }
 ash_trace = { path = "../ash_trace" }
 anyhow = { workspace = true }
 inkwell = { workspace = true, optional = true }
@@ -54,6 +54,7 @@ tikv-jemallocator = "0.6"
 
 [dev-dependencies]
 tempfile = "3.2"
+sha2 = "0.10"
 ash_wasm_emit = { path = "../ash_wasm_emit" }
 air = { path = "../air" }
 wasmtime = "43"

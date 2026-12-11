@@ -3,7 +3,7 @@
 //! with its facts. Each prints what genhl's file printed for the same Haxe, on the walker alone
 //! and with the Cranelift and LLVM tiers, which compile from the same AIR.
 //!
-//! Needs the Haxe with the `ash_tast` plugin (`ASH_HAXE_NATIVE`). Skipped without it.
+//! Needs the Haxe compiler bundle (`ASH_HAXE_HOME`). Skipped without it.
 
 mod common;
 
@@ -41,7 +41,7 @@ const MODES: &[&str] = &["--interp", "--tiered", "--eager", "--compiled", "--llv
 #[test]
 fn programs_run_from_air_alone_and_print_what_genhls_file_prints() {
     let Some(compiler) = common::native_haxe() else {
-        eprintln!("skipped: set ASH_HAXE_NATIVE to a haxe with the ash_tast plugin built");
+        eprintln!("skipped: set ASH_HAXE_HOME to a Haxe compiler bundle");
         return;
     };
     let dir = std::env::temp_dir();
@@ -100,7 +100,7 @@ const BENCHMARKS: &[(&str, &str, &[&str])] = &[
 #[test]
 fn benchmark_programs_run_from_air_alone_and_print_what_genhls_file_prints() {
     let Some(compiler) = common::native_haxe() else {
-        eprintln!("skipped: set ASH_HAXE_NATIVE to a haxe with the ash_tast plugin built");
+        eprintln!("skipped: set ASH_HAXE_HOME to a Haxe compiler bundle");
         return;
     };
     let dir = std::env::temp_dir();

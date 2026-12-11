@@ -40,7 +40,7 @@ fn key(module: &Module, class: &str, field: &str) -> (TypeRef, usize) {
 #[test]
 fn a_field_written_only_while_its_object_is_built_is_fixed_everywhere_but_where_it_is_built() {
     let Some(compiler) = common::native_haxe() else {
-        eprintln!("skipped: set ASH_HAXE_NATIVE to a haxe with the ash_tast plugin built");
+        eprintln!("skipped: set ASH_HAXE_HOME to a Haxe compiler bundle");
         return;
     };
     let bytes = common::export(&compiler, "tests/immutable", "immutable");

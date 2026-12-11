@@ -78,7 +78,7 @@ fn is_prime(n: i32) -> bool {
 #[test]
 fn numeric_kernels_lower_verify_and_compute_what_the_source_means() {
     let Some(compiler) = common::native_haxe() else {
-        eprintln!("skipped: set ASH_HAXE_NATIVE to a haxe with the ash_tast plugin built");
+        eprintln!("skipped: set ASH_HAXE_HOME to a Haxe compiler bundle");
         return;
     };
     let bytes = common::export(&compiler, "tests/lower", "lower");

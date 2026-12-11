@@ -2,8 +2,7 @@
 //! writes into a `.hl` for the same program: every class, enum and interface, field for field and
 //! slot for slot.
 //!
-//! Needs the Haxe built from source with the `ash_tast` plugin; set `ASH_HAXE_NATIVE` to that
-//! `haxe`. Skipped without it.
+//! Needs the Haxe compiler bundle (`ASH_HAXE_HOME`). Skipped without it.
 
 mod common;
 
@@ -14,7 +13,7 @@ use ash_tast::Tast;
 
 fn check(fixture: &str) {
     let Some(compiler) = common::native_haxe() else {
-        eprintln!("skipped: set ASH_HAXE_NATIVE to a haxe with the ash_tast plugin built");
+        eprintln!("skipped: set ASH_HAXE_HOME to a Haxe compiler bundle");
         return;
     };
     let hl = std::env::temp_dir().join(format!(

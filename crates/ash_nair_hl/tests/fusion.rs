@@ -3,7 +3,7 @@
 //! the rewritten callers are AIR, and the program prints what it printed before and allocates a
 //! fraction of what it did.
 //!
-//! Needs the Haxe with the `ash_tast` plugin (`ASH_HAXE_NATIVE`). Skipped without it.
+//! Needs the Haxe compiler bundle (`ASH_HAXE_HOME`). Skipped without it.
 
 mod common;
 
@@ -49,7 +49,7 @@ fn field(log: &str, word: &str) -> Option<String> {
 #[test]
 fn a_tree_built_and_consumed_at_once_is_fused_in_a_program_that_is_air() {
     let Some(compiler) = common::native_haxe() else {
-        eprintln!("skipped: set ASH_HAXE_NATIVE to a haxe with the ash_tast plugin built");
+        eprintln!("skipped: set ASH_HAXE_HOME to a Haxe compiler bundle");
         return;
     };
     let id = std::process::id();

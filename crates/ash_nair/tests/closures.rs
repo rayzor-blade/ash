@@ -31,7 +31,7 @@ fn count(f: &Function, pred: impl Fn(&Instr) -> bool) -> usize {
 #[test]
 fn closures_capture_what_they_use_and_are_called_as_values() {
     let Some(compiler) = common::native_haxe() else {
-        eprintln!("skipped: set ASH_HAXE_NATIVE to a haxe with the ash_tast plugin built");
+        eprintln!("skipped: set ASH_HAXE_HOME to a Haxe compiler bundle");
         return;
     };
     let bytes = common::export(&compiler, "tests/closures", "closures");

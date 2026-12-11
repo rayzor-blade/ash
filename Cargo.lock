@@ -168,6 +168,7 @@ dependencies = [
  "air",
  "anyhow",
  "ash_core",
+ "ash_haxe",
  "ash_interp",
  "ash_nair_hl",
  "ash_page",
@@ -243,6 +244,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "ash_haxe"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "sha2",
+]
+
+[[package]]
 name = "ash_hdll_channel"
 version = "0.1.0"
 dependencies = [
@@ -301,6 +310,7 @@ name = "ash_nair"
 version = "0.1.0"
 dependencies = [
  "air",
+ "ash_haxe",
  "ash_tast",
  "zerocopy",
 ]
@@ -312,6 +322,7 @@ dependencies = [
  "air",
  "anyhow",
  "ash_core",
+ "ash_haxe",
  "ash_interp",
  "ash_nair",
  "ash_std",
@@ -359,6 +370,7 @@ dependencies = [
 name = "ash_tast"
 version = "0.1.0"
 dependencies = [
+ "ash_haxe",
  "zerocopy",
 ]
 

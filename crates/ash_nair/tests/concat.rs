@@ -25,7 +25,7 @@ fn by_name<'l>(done: &'l [Lowered], name: &str) -> &'l Lowered {
 #[test]
 fn strings_and_numbers_are_joined_by_the_stds_string_code() {
     let Some(compiler) = common::native_haxe() else {
-        eprintln!("skipped: set ASH_HAXE_NATIVE to a haxe with the ash_tast plugin built");
+        eprintln!("skipped: set ASH_HAXE_HOME to a Haxe compiler bundle");
         return;
     };
     let bytes = common::export(&compiler, "tests/concat", "concat");

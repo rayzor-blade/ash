@@ -1,12 +1,12 @@
 //! The OCaml plugin's export is the same program as the Haxe exporter's: every function
 //! has the same text, and the entry is the same function.
 //!
-//! Needs a Haxe built from source with the plugin (`make plugin PLUGIN=ash_tast` in a
-//! Haxe 4.3.6 tree with `ocaml/ash_tast` linked into its `plugins/`); set
-//! `ASH_HAXE_NATIVE` to that `haxe`. Skipped without it.
+//! Needs the Haxe compiler bundle (`ASH_HAXE_HOME`, an unpacked bundle from
+//! `scripts/package_haxe_bundle.sh`). Skipped without it.
 
 use std::path::PathBuf;
-use std::process::Command;
+
+use ash_haxe::Compiler;
 
 use zerocopy::little_endian::U32;
 
@@ -18,30 +18,25 @@ fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
 
-/// The Haxe binary the plugin was built into, when there is one and the plugin is built.
-fn native_haxe() -> Option<String> {
-    let name = std::env::var("ASH_HAXE_NATIVE").ok()?;
-    let system = match std::env::consts::OS {
-        "macos" => "Mac",
-        "linux" => "Linux",
-        other => other,
-    };
-    let plugin = root().join(format!("ocaml/ash_tast/cmxs/{system}/plugin.cmxs"));
-    plugin.exists().then_some(name)
+/// The bundle `ASH_HAXE_HOME` names. A path that is not a bundle fails the test run: it is not a
+/// reason to skip.
+fn native_haxe() -> Option<Compiler> {
+    Compiler::from_env().unwrap_or_else(|e| panic!("ASH_HAXE_HOME: {e}"))
 }
 
-fn export(haxe: &str, init: &str, out: &std::path::Path, extra: &[&str]) {
+fn export(haxe: &Compiler, init: &str, out: &std::path::Path, extra: &[&str]) {
     export_in("tests/export", haxe, init, out, extra)
 }
 
 /// Compiles `dir`'s `Main` with `--no-output` and the macro `init`, `OUT` standing for `out`.
-fn export_in(dir: &str, haxe: &str, init: &str, out: &std::path::Path, extra: &[&str]) {
+fn export_in(dir: &str, haxe: &Compiler, init: &str, out: &std::path::Path, extra: &[&str]) {
     let root = root();
-    let output = Command::new(haxe)
+    let output = haxe
+        .command()
         .arg("-cp")
         .arg(root.join("haxe"))
         .arg("-cp")
-        .arg(root.join("ocaml/ash_tast/hx"))
+        .arg(haxe.macro_path())
         .arg("-cp")
         .arg(root.join(dir))
         .arg("--macro")
@@ -61,7 +56,7 @@ fn export_in(dir: &str, haxe: &str, init: &str, out: &std::path::Path, extra: &[
 #[test]
 fn the_native_writer_exports_the_same_program() {
     let Some(haxe) = native_haxe() else {
-        eprintln!("skipped: set ASH_HAXE_NATIVE to a haxe with the ash_tast plugin built");
+        eprintln!("skipped: set ASH_HAXE_HOME to a Haxe compiler bundle");
         return;
     };
     let dir = std::env::temp_dir();
@@ -114,7 +109,7 @@ fn the_native_writer_exports_the_same_program() {
 #[test]
 fn the_final_export_is_the_program_after_dce() {
     let Some(haxe) = native_haxe() else {
-        eprintln!("skipped: set ASH_HAXE_NATIVE to a haxe with the ash_tast plugin built");
+        eprintln!("skipped: set ASH_HAXE_HOME to a Haxe compiler bundle");
         return;
     };
     let dir = std::env::temp_dir();
@@ -153,7 +148,7 @@ fn the_final_export_is_the_program_after_dce() {
 #[test]
 fn the_native_writer_records_the_same_positions() {
     let Some(haxe) = native_haxe() else {
-        eprintln!("skipped: set ASH_HAXE_NATIVE to a haxe with the ash_tast plugin built");
+        eprintln!("skipped: set ASH_HAXE_HOME to a Haxe compiler bundle");
         return;
     };
     let dir = std::env::temp_dir();
@@ -236,7 +231,7 @@ fn show(t: &Tast, n: &NodeRec) -> String {
 #[test]
 fn the_plugin_writes_what_the_lowering_reads() {
     let Some(haxe) = native_haxe() else {
-        eprintln!("skipped: set ASH_HAXE_NATIVE to a haxe with the ash_tast plugin built");
+        eprintln!("skipped: set ASH_HAXE_HOME to a Haxe compiler bundle");
         return;
     };
     let out = std::env::temp_dir().join(format!(

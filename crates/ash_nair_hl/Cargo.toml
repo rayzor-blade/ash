@@ -23,3 +23,7 @@ anyhow = { workspace = true }
 # `nair_run` uses the allocator the `ash` command uses on Linux.
 [target.'cfg(target_os = "linux")'.dependencies]
 tikv-jemallocator = "0.6"
+
+# The tests that need a typed program compile with the Haxe compiler bundle.
+[dev-dependencies]
+ash_haxe = { path = "../ash_haxe" }

@@ -1,6 +1,6 @@
 //! What nAIR lowers runs on the real engines and gives the answer genhl's file gives.
 //!
-//! Needs the Haxe with the `ash_tast` plugin (`ASH_HAXE_NATIVE`) and an `ash` binary
+//! Needs the Haxe compiler bundle (`ASH_HAXE_HOME`) and an `ash` binary
 //! (`ASH_BIN`, or `target/release/ash`). Skipped without them.
 
 mod common;
@@ -47,7 +47,7 @@ fn nair_file(tast_bytes: &[u8], entry: &str) -> Vec<u8> {
 #[test]
 fn fib_runs_on_the_tiers_and_agrees_with_genhl() {
     let (Some(compiler), Some(ash)) = (common::native_haxe(), common::ash_binary()) else {
-        eprintln!("skipped: set ASH_HAXE_NATIVE and ASH_BIN");
+        eprintln!("skipped: set ASH_HAXE_HOME and ASH_BIN");
         return;
     };
     let dir = std::env::temp_dir();

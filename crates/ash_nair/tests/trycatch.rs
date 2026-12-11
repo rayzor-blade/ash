@@ -29,7 +29,7 @@ fn end_traps(f: &Function) -> usize {
 #[test]
 fn try_regions_are_balanced_and_survive_the_passes() {
     let Some(compiler) = common::native_haxe() else {
-        eprintln!("skipped: set ASH_HAXE_NATIVE to a haxe with the ash_tast plugin built");
+        eprintln!("skipped: set ASH_HAXE_HOME to a Haxe compiler bundle");
         return;
     };
     let bytes = common::export(&compiler, "tests/trycatch", "trycatch");
@@ -86,7 +86,7 @@ fn try_regions_are_balanced_and_survive_the_passes() {
 #[test]
 fn typed_catches_ask_the_class_value_and_raise_again() {
     let Some(compiler) = common::native_haxe() else {
-        eprintln!("skipped: set ASH_HAXE_NATIVE to a haxe with the ash_tast plugin built");
+        eprintln!("skipped: set ASH_HAXE_HOME to a Haxe compiler bundle");
         return;
     };
     let bytes = common::export(&compiler, "tests/typed_catch", "typed_catch");

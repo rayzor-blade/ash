@@ -8,3 +8,7 @@ description = "TAST: the flat, memory-mappable typed AST the Haxe exporter write
 
 [dependencies]
 zerocopy = { version = "0.8", features = ["derive"] }
+
+# The tests that need a typed program compile with the Haxe compiler bundle.
+[dev-dependencies]
+ash_haxe = { path = "../ash_haxe" }

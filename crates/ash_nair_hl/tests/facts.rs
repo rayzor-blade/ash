@@ -3,7 +3,7 @@
 //! over one built without them, and the loop it contains is read: with the call summary, the
 //! load of `limit` leaves the loop, and without it the call keeps the load there.
 //!
-//! Needs the Haxe with the `ash_tast` plugin (`ASH_HAXE_NATIVE`). Skipped without it.
+//! Needs the Haxe compiler bundle (`ASH_HAXE_HOME`). Skipped without it.
 
 mod common;
 
@@ -62,7 +62,7 @@ fn loads_left(bytes: &[u8], facts: bool) -> usize {
 #[test]
 fn the_facts_of_the_front_end_change_what_the_engines_optimizer_does() {
     let Some(compiler) = common::native_haxe() else {
-        eprintln!("skipped: set ASH_HAXE_NATIVE to a haxe with the ash_tast plugin built");
+        eprintln!("skipped: set ASH_HAXE_HOME to a Haxe compiler bundle");
         return;
     };
     let bytes = common::export(&compiler, "tests/objects", "facts");

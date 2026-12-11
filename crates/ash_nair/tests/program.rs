@@ -18,7 +18,7 @@ use ash_tast::Tast;
 #[test]
 fn a_program_lowers_whole_from_main_and_prints_what_it_should() {
     let Some(compiler) = common::native_haxe() else {
-        eprintln!("skipped: set ASH_HAXE_NATIVE to a haxe with the ash_tast plugin built");
+        eprintln!("skipped: set ASH_HAXE_HOME to a Haxe compiler bundle");
         return;
     };
     let bytes = common::export(&compiler, "tests/program", "program");

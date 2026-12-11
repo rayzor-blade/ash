@@ -1,7 +1,7 @@
 //! A whole program, with objects, arrays, strings and printing, goes from the typed program to a
 //! `.hl` file and runs on each of the real engines; what it prints is what genhl's file prints.
 //!
-//! Needs the Haxe with the `ash_tast` plugin (`ASH_HAXE_NATIVE`) and an `ash` binary
+//! Needs the Haxe compiler bundle (`ASH_HAXE_HOME`) and an `ash` binary
 //! (`ASH_BIN`, or `target/release/ash`). Skipped without them.
 
 mod common;
@@ -59,7 +59,7 @@ fn nair_file(tast_bytes: &[u8]) -> Vec<u8> {
 #[test]
 fn a_whole_program_runs_on_the_engines_and_prints_what_genhls_file_prints() {
     let (Some(compiler), Some(ash)) = (common::native_haxe(), common::ash_binary()) else {
-        eprintln!("skipped: set ASH_HAXE_NATIVE and ASH_BIN");
+        eprintln!("skipped: set ASH_HAXE_HOME and ASH_BIN");
         return;
     };
     let dir = std::env::temp_dir();
@@ -102,7 +102,7 @@ fn fusion(stderr: &str) -> Option<(String, String, String)> {
 #[test]
 fn a_tree_built_and_checked_at_once_is_fused_in_nairs_file_as_in_genhls() {
     let (Some(compiler), Some(ash)) = (common::native_haxe(), common::ash_binary()) else {
-        eprintln!("skipped: set ASH_HAXE_NATIVE and ASH_BIN");
+        eprintln!("skipped: set ASH_HAXE_HOME and ASH_BIN");
         return;
     };
     let dir = std::env::temp_dir();
@@ -129,7 +129,7 @@ fn a_tree_built_and_checked_at_once_is_fused_in_nairs_file_as_in_genhls() {
 #[test]
 fn dynamic_arrays_and_trace_print_on_the_engines_what_genhls_file_prints() {
     let (Some(compiler), Some(ash)) = (common::native_haxe(), common::ash_binary()) else {
-        eprintln!("skipped: set ASH_HAXE_NATIVE and ASH_BIN");
+        eprintln!("skipped: set ASH_HAXE_HOME and ASH_BIN");
         return;
     };
     let dir = std::env::temp_dir();

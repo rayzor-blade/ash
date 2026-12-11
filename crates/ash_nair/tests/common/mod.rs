@@ -1,34 +1,28 @@
-//! Compiles a fixture with the Haxe that has the `ash_tast` plugin, for the tests that need a
-//! typed program. Set `ASH_HAXE_NATIVE` to that `haxe`; the tests skip without it.
+//! Compiles a fixture with the Haxe compiler bundle, for the tests that need a typed program.
+//! Set `ASH_HAXE_HOME` to an unpacked bundle (`scripts/package_haxe_bundle.sh` makes one); the
+//! tests skip without it.
 
-use std::path::{Path, PathBuf};
 use air::v2::FxHashSet;
-use std::process::Command;
+use ash_haxe::Compiler;
+use std::path::{Path, PathBuf};
 
 pub fn tast_crate() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../ash_tast")
 }
 
-pub fn native_haxe() -> Option<String> {
-    let name = std::env::var("ASH_HAXE_NATIVE").ok()?;
-    let system = match std::env::consts::OS {
-        "macos" => "Mac",
-        "linux" => "Linux",
-        other => other,
-    };
-    tast_crate()
-        .join(format!("ocaml/ash_tast/cmxs/{system}/plugin.cmxs"))
-        .exists()
-        .then_some(name)
+/// The bundle `ASH_HAXE_HOME` names. A path that is not a bundle fails the test run: it is not a
+/// reason to skip.
+pub fn native_haxe() -> Option<Compiler> {
+    Compiler::from_env().unwrap_or_else(|e| panic!("ASH_HAXE_HOME: {e}"))
 }
 
-pub fn haxe(compiler: &str, fixture: &str, args: &[&str]) {
-    let root = tast_crate();
-    let output = Command::new(compiler)
+pub fn haxe(compiler: &Compiler, fixture: &str, args: &[&str]) {
+    let output = compiler
+        .command()
         .arg("-cp")
-        .arg(root.join("ocaml/ash_tast/hx"))
+        .arg(compiler.macro_path())
         .arg("-cp")
-        .arg(root.join(fixture))
+        .arg(tast_crate().join(fixture))
         .args(["-D", "retain-untyped-meta", "-main", "Main"])
         .args(args)
         .output()
@@ -42,7 +36,7 @@ pub fn haxe(compiler: &str, fixture: &str, args: &[&str]) {
 }
 
 /// The program's TAST file, exported after the filters.
-pub fn export(compiler: &str, fixture: &str, tag: &str) -> Vec<u8> {
+pub fn export(compiler: &Compiler, fixture: &str, tag: &str) -> Vec<u8> {
     let path = std::env::temp_dir().join(format!(
         "ash_nair_{}_{}_{}.tast",
         std::process::id(),

@@ -2,7 +2,7 @@
 //! program by nAIR, or from the file genhl writes for the same Haxe. Each function nAIR lowers is
 //! matched by name with genhl's, and the kind of every argument and the return type must agree.
 //!
-//! Needs the Haxe with the `ash_tast` plugin (`ASH_HAXE_NATIVE`). Skipped without it.
+//! Needs the Haxe compiler bundle (`ASH_HAXE_HOME`). Skipped without it.
 
 mod common;
 
@@ -82,7 +82,7 @@ fn genhl_name(name: &str) -> String {
 
 fn agree(fixture: &str, classes: &[&str], at_least: usize) -> (usize, usize, usize, usize) {
     let Some(compiler) = common::native_haxe() else {
-        eprintln!("skipped: set ASH_HAXE_NATIVE to a haxe with the ash_tast plugin built");
+        eprintln!("skipped: set ASH_HAXE_HOME to a Haxe compiler bundle");
         return (0, 0, 0, 0);
     };
     let tag = fixture.replace('/', "_");

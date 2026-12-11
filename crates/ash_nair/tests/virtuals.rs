@@ -43,7 +43,7 @@ fn table_calls(f: &Function) -> usize {
 #[test]
 fn a_method_call_is_one_function_unless_a_class_below_the_receiver_overrides_it() {
     let Some(compiler) = common::native_haxe() else {
-        eprintln!("skipped: set ASH_HAXE_NATIVE to a haxe with the ash_tast plugin built");
+        eprintln!("skipped: set ASH_HAXE_HOME to a Haxe compiler bundle");
         return;
     };
     let bytes = common::export(&compiler, "tests/virtuals", "virtuals");
@@ -115,7 +115,7 @@ fn a_method_call_is_one_function_unless_a_class_below_the_receiver_overrides_it(
 #[test]
 fn a_method_table_call_writes_what_the_functions_its_slot_may_run_write() {
     let Some(compiler) = common::native_haxe() else {
-        eprintln!("skipped: set ASH_HAXE_NATIVE to a haxe with the ash_tast plugin built");
+        eprintln!("skipped: set ASH_HAXE_HOME to a Haxe compiler bundle");
         return;
     };
     let bytes = common::export(&compiler, "tests/virtuals", "virtuals_summaries");

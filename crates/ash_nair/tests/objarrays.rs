@@ -25,7 +25,7 @@ fn by_name<'l>(done: &'l [Lowered], name: &str) -> &'l Lowered {
 #[test]
 fn object_arrays_are_read_written_and_built() {
     let Some(compiler) = common::native_haxe() else {
-        eprintln!("skipped: set ASH_HAXE_NATIVE to a haxe with the ash_tast plugin built");
+        eprintln!("skipped: set ASH_HAXE_HOME to a Haxe compiler bundle");
         return;
     };
     let bytes = common::export(&compiler, "tests/objarrays", "objarrays");

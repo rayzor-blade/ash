@@ -1,7 +1,7 @@
 //! A program with `try` and `catch` goes from the typed program to a `.hl` file and runs on each
 //! of the real engines; what it prints is what genhl's file prints.
 //!
-//! Needs the Haxe with the `ash_tast` plugin (`ASH_HAXE_NATIVE`) and an `ash` binary
+//! Needs the Haxe compiler bundle (`ASH_HAXE_HOME`) and an `ash` binary
 //! (`ASH_BIN`, or `target/release/ash`). Skipped without them.
 
 mod common;
@@ -87,7 +87,7 @@ fn nair_file_with_types(tast_bytes: &[u8]) -> Vec<u8> {
 #[test]
 fn try_and_catch_run_on_the_engines_and_print_what_genhls_file_prints() {
     let (Some(compiler), Some(ash)) = (common::native_haxe(), common::ash_binary()) else {
-        eprintln!("skipped: set ASH_HAXE_NATIVE and ASH_BIN");
+        eprintln!("skipped: set ASH_HAXE_HOME and ASH_BIN");
         return;
     };
     let dir = std::env::temp_dir();
@@ -120,7 +120,7 @@ fn try_and_catch_run_on_the_engines_and_print_what_genhls_file_prints() {
 #[test]
 fn typed_catches_run_on_the_engines_and_print_what_genhls_file_prints() {
     let (Some(compiler), Some(ash)) = (common::native_haxe(), common::ash_binary()) else {
-        eprintln!("skipped: set ASH_HAXE_NATIVE and ASH_BIN");
+        eprintln!("skipped: set ASH_HAXE_HOME and ASH_BIN");
         return;
     };
     let dir = std::env::temp_dir();

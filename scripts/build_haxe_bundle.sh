@@ -88,6 +88,7 @@ fi
 if [[ -n "${ASH_HAXE_CI:-}" ]]; then
   # --no-depexts: the system packages (neko, zlib) are installed before this runs
   ( cd "$HAXE_SRC" && opam install . --yes --deps-only --no-depexts )
+  eval "$(opam env)"
   PREFIX="${ASH_HAXE_LIBS:-${TMPDIR:-/tmp}/ash-haxe-libs}"
   build_c_libraries "$PREFIX"
   export CPATH="$PREFIX/include${CPATH:+:$CPATH}"

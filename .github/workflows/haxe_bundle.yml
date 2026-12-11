@@ -5,7 +5,8 @@ name: haxe bundle
 # loaded into the compiler it was built with, so the two ship as one bundle. The
 # release workflow calls this and publishes the bundles with the release; a change
 # to the plugin or to these scripts builds them here first, so a break shows up
-# before a release.
+# before a release. There is no Intel macOS leg: Homebrew builds nothing for it, and
+# setup-ocaml and neko compile from source there.
 
 on:
   workflow_call:
@@ -35,8 +36,6 @@ jobs:
             target: linux-aarch64
           - os: macos-15
             target: macos-aarch64
-          - os: macos-15-intel
-            target: macos-x86_64
     steps:
       - uses: actions/checkout@v4
 
@@ -57,9 +56,12 @@ jobs:
         with:
           ocaml-compiler: "5.1.1"
 
+      # setup-ocaml makes a switch inside the checkout; the script builds in
+      # another directory, so it names the switch here.
       - name: Build the bundle
         env:
           ASH_HAXE_CI: "1"
+          OPAMSWITCH: ${{ github.workspace }}
         run: scripts/build_haxe_bundle.sh "${{ matrix.target }}" dist
 
       # Named ash-* so the release workflow's download picks it up with the

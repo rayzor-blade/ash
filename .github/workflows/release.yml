@@ -717,7 +717,7 @@ jobs:
       # on that platform has nothing to fetch.
       - name: Check the Haxe compiler bundles
         run: |
-          for t in linux-x86_64 linux-aarch64 macos-aarch64 macos-x86_64; do
+          for t in linux-x86_64 linux-aarch64 macos-aarch64; do
             for f in "dist/ash-haxe-$t.tar.gz" "dist/ash-haxe-$t.tar.gz.sha256"; do
               [ -f "$f" ] || echo "::warning::missing $f; ash run build.hxml cannot fetch its compiler on $t"
             done

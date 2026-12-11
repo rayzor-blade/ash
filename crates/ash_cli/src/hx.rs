@@ -59,7 +59,6 @@ pub fn target() -> Result<&'static str> {
         ("linux", "x86_64") => "linux-x86_64",
         ("linux", "aarch64") => "linux-aarch64",
         ("macos", "aarch64") => "macos-aarch64",
-        ("macos", "x86_64") => "macos-x86_64",
         (os, arch) => bail!("there is no Haxe compiler bundle for {os} on {arch}"),
     })
 }

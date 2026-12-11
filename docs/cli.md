@@ -42,6 +42,7 @@ bundle for this ash version and platform into the cache directory
 (`~/Library/Caches/ash/haxe` on macOS, `~/.cache/ash/haxe` on Linux), checks
 its SHA-256, and reuses it afterwards. `ASH_HAXE_HOME` names an unpacked
 bundle to use instead, and `ASH_HAXE_URL` names where to download one from.
+Bundles exist for Linux on x86_64 and arm64 and for macOS on arm64.
 A compile error is the compiler's own message, and nothing runs. The
 execution options in the next section apply, except that the promotion
 thresholds are the `application` preset's.

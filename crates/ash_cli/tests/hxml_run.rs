@@ -109,6 +109,31 @@ fn every_mode_prints_the_same() {
     }
 }
 
+/// `a * a + c` with a = 1 + 2^-27 and c = -(1 + 2^-26): 2^-54 when the multiply and the add round
+/// once, 0 when each rounds. The values are read at run time so the compiler cannot fold them.
+const FMA: &str = r#"class Main {
+	static function main() {
+		var a = Std.parseFloat("1.0000000074505806");
+		var c = -Std.parseFloat("1.0000000149011612");
+		Sys.println(a * a + c);
+	}
+}
+"#;
+
+#[test]
+fn the_fma_flag_reaches_a_build_file_run() {
+    let Some(home) = bundle() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let hxml = project(dir.path(), FMA);
+    let run = |options: &[&str]| {
+        let (output, _tmp) = ash_run(&home, options, &hxml, &[]);
+        assert!(output.status.success(), "{output:?}");
+        stdout(&output)
+    };
+    assert_eq!(run(&[]), "5.55111512312578e-17\n");
+    assert_eq!(run(&["--no-fma"]), "0\n");
+}
+
 #[test]
 fn a_compile_error_is_the_compilers_and_nothing_runs() {
     let Some(home) = bundle() else { return };

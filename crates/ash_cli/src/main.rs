@@ -1179,6 +1179,12 @@ fn run() -> Result<()> {
     {
         return run_wasm(module, *validate, *analyse);
     }
+    // Startup diagnostics go to stderr, which the parity harness compares
+    // against an oracle's. --quiet has to reach them.
+    ash_core::native_lib::set_quiet(cli.quiet);
+    // Before any lowering: the shared AIR cache keys on this answer.
+    ash_core::air_pipeline::set_fma(!cli.no_fma);
+
     if let Some(Command::Run {
         module,
         dirs,
@@ -1208,12 +1214,6 @@ fn run() -> Result<()> {
 
     #[cfg(not(feature = "llvm"))]
     refuse_llvm_flags(&cli)?;
-
-    // Startup diagnostics go to stderr, which the parity harness compares
-    // against an oracle's. --quiet has to reach them.
-    ash_core::native_lib::set_quiet(cli.quiet);
-    // Before any lowering: the shared AIR cache keys on this answer.
-    ash_core::air_pipeline::set_fma(!cli.no_fma);
 
     let hl_path = cli.file.unwrap_or_else(|| {
         let mut cwd = PathBuf::from(env!("CARGO_MANIFEST_DIR"));

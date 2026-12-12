@@ -91,6 +91,7 @@ impl<'m, 'a> FnLower<'m, 'a> {
         let native = match self.m.types.table.types[ty] {
             HlType::I32 => "itos",
             HlType::F64 => "ftos",
+            HlType::Null(_) => return self.stringify_nullable(v),
             ref other => return Err(format!("{other:?} as a string is not lowered yet")),
         };
         let bytes_ty = self.ty_of(HlType::Bytes);
@@ -122,6 +123,41 @@ impl<'m, 'a> FnLower<'m, 'a> {
             args: vec![bytes, len],
         });
         Ok(out)
+    }
+
+    /// A nullable number as genhl's `to_string` makes it: null stays a null `String`, which `+`
+    /// writes as "null", and anything else goes through `Std.string` as the boxed value.
+    fn stringify_nullable(&mut self, v: ValueId) -> Result<ValueId> {
+        let string = self.string_type()?;
+        let to_string = self.class_function("Std", "string")?;
+        let out = self.temp(string);
+        let (boxed, empty, join) = (self.new_block(), self.new_block(), self.new_block());
+        self.terminate(Terminator::CondJump {
+            cond: CondKind::NotNull,
+            a: v,
+            b: None,
+            if_true: boxed,
+            if_false: empty,
+        });
+        self.seal(boxed);
+        self.seal(empty);
+        self.cur = Some(boxed);
+        let text = self.value(string);
+        self.emit(Instr::Call {
+            dst: text,
+            fun: to_string,
+            args: vec![v],
+        });
+        self.write_var(out, boxed, text);
+        self.jump(join);
+        self.cur = Some(empty);
+        let none = self.value(string);
+        self.emit(Instr::Null { dst: none });
+        self.write_var(out, empty, none);
+        self.jump(join);
+        self.seal(join);
+        self.cur = Some(join);
+        self.read_var(out, join)
     }
 
     /// `a + b` on strings, either of which may be a number.

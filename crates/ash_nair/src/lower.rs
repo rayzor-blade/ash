@@ -688,12 +688,21 @@ impl<'m, 'a> FnLower<'m, 'a> {
                     CastKind::ToVirtual
                 }
             }
+            (HlType::Obj(_), HlType::Virtual(v)) => {
+                self.request_structure_methods(from, v)?;
+                CastKind::ToVirtual
+            }
             (HlType::Dyn | HlType::DynObj, HlType::Virtual(_)) => CastKind::ToVirtual,
             // a Dynamic is checked, and unboxed when it holds a number, at run time
             (HlType::Dyn, _) => CastKind::SafeCast,
             // a nullable number is its Dynamic: boxed in, checked out
             (HlType::Null(inner), _) if inner == to => CastKind::SafeCast,
             (_, HlType::Null(inner)) if inner == from => CastKind::ToDyn,
+            // a nullable number met by another number: unboxed to its own type, then converted
+            (HlType::Null(inner), other) if !matches!(other, HlType::Null(_)) => {
+                let unboxed = self.coerce_with(v, inner, force)?;
+                return self.coerce_with(unboxed, to, force);
+            }
             // what the program says a call returns, where no rule above knows the pair
             _ if force => CastKind::SafeCast,
             (a, b) => return Err(format!("no conversion from {a:?} to {b:?} yet")),
@@ -894,6 +903,12 @@ impl<'m, 'a> FnLower<'m, 'a> {
                 return self.intrinsic(name, &ids[1..], n.ty.get());
             }
         }
+        if callee.kind == node_kind::FIELD
+            && callee.a.get() == field_access::ANON
+            && let Some(done) = self.virtual_method_call(&ids, &callee)?
+        {
+            return Ok(done);
+        }
         let holds_value = callee.kind == node_kind::FIELD
             && callee.a.get() == field_access::STATIC
             && self.holds_function(&callee);
@@ -905,6 +920,12 @@ impl<'m, 'a> FnLower<'m, 'a> {
             || (callee.kind == node_kind::FIELD && callee.a.get() == field_access::ANON);
         if value_callee {
             return self.closure_call(&ids);
+        }
+        if callee.kind == node_kind::FIELD
+            && callee.a.get() == field_access::DYNAMIC
+            && let Some(done) = self.std_downcast(n, &ids, &callee)?
+        {
+            return Ok(done);
         }
         if callee.kind != node_kind::FIELD || callee.a.get() != field_access::STATIC {
             let kind = NODE_KINDS
@@ -1201,7 +1222,8 @@ impl<'m, 'a> FnLower<'m, 'a> {
                         let (Some(a), Some(b)) = (self.expr(ids[0])?, self.expr(ids[1])?) else {
                             return Ok(());
                         };
-                        let (a, b) = self.common(a, b)?;
+                        let eq = matches!(op, "OpEq" | "OpNotEq");
+                        let (a, b) = self.compare_operands(eq, a, b)?;
                         // genhl compares unsigned when both sides are `UInt` or integer constants;
                         // the unsigned conditions are `<` and `>=`, so the others swap operands
                         let unsigned = self.is_unsigned(ids[0]) && self.is_unsigned(ids[1]);
@@ -1234,6 +1256,7 @@ impl<'m, 'a> FnLower<'m, 'a> {
         let Some(v) = self.expr(id)? else {
             return Ok(());
         };
+        let v = self.unboxed(v)?;
         self.terminate(Terminator::CondJump {
             cond: CondKind::True,
             a: v,
@@ -1242,16 +1265,6 @@ impl<'m, 'a> FnLower<'m, 'a> {
             if_false: no,
         });
         Ok(())
-    }
-
-    /// Both operands at one type: a float if either is.
-    fn common(&mut self, a: ValueId, b: ValueId) -> Result<(ValueId, ValueId)> {
-        let (ta, tb) = (self.val_ty(a), self.val_ty(b));
-        if ta == tb {
-            return Ok((a, b));
-        }
-        let float = self.ty_of(HlType::F64);
-        Ok((self.coerce(a, float)?, self.coerce(b, float)?))
     }
 
     // ---- control flow

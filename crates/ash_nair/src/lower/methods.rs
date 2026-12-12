@@ -132,6 +132,100 @@ impl<'m, 'a> FnLower<'m, 'a> {
         }
     }
 
+    /// `object.method(arguments)` where `object` is a structure and `method` one of its method
+    /// pointers: the call goes through the structure's field, as genhl's `OCallMethod` on a
+    /// virtual does. `None` when the callee is anything else.
+    pub(super) fn virtual_method_call(
+        &mut self,
+        ids: &[u32],
+        callee: &NodeRec,
+    ) -> Result<Option<Option<ValueId>>> {
+        let receiver = *self.tast.node(self.kid(callee, 0));
+        let held = self.node_ty(&receiver)?;
+        let HlType::Virtual(v) = self.m.types.table.types[held] else {
+            return Ok(None);
+        };
+        let name = self.tast.string(callee.b.get()).to_owned();
+        let Some(slot) = self.m.types.table.virts[v]
+            .iter()
+            .position(|(f, _)| *f == name)
+        else {
+            return Ok(None);
+        };
+        let field_ty = self.m.types.table.virts[v][slot].1;
+        let HlType::Method(params, ret) = self.m.types.table.types[field_ty].clone() else {
+            return Ok(None);
+        };
+        if params.len() != ids.len() - 1 {
+            return Err(format!(
+                "{name}: {} arguments for {} parameters",
+                ids.len() - 1,
+                params.len()
+            ));
+        }
+        let Some(obj) = self.expr(self.kid(callee, 0))? else {
+            return Ok(Some(None));
+        };
+        self.emit(Instr::NullCheck { value: obj });
+        let mut args = vec![obj];
+        for (k, p) in ids[1..].iter().zip(&params) {
+            let Some(v) = self.expr(*k)? else {
+                return Ok(Some(None));
+            };
+            args.push(self.coerce(v, *p)?);
+        }
+        let dst = self.value(ret);
+        self.emit(Instr::CallMethod {
+            dst,
+            field: slot,
+            args,
+        });
+        Ok(Some((!self.is_void(ret)).then_some(dst)))
+    }
+
+    /// Makes the functions reachable that a call through the structure `v` may run on an object of
+    /// type `from`: for each method pointer the structure names, the class's implementation and
+    /// those of the classes below it.
+    pub(super) fn request_structure_methods(&mut self, from: TypeIx, v: usize) -> Result<()> {
+        let Some(class) = self.m.types.class_of_object(from) else {
+            return Ok(());
+        };
+        let names: Vec<String> = self.m.types.table.virts[v]
+            .iter()
+            .filter(|(_, t)| matches!(self.m.types.table.types[*t], HlType::Method(..)))
+            .map(|(name, _)| name.clone())
+            .collect();
+        for name in names {
+            let mut at = Some(class);
+            let mut field = None;
+            while let Some(c) = at {
+                let declared = self.m.types.declared_field(c, &name);
+                if let Some(f) = declared
+                    && self.tast.fields()[f as usize].flags.get() & field_flag::METHOD != 0
+                {
+                    field = Some(f);
+                    break;
+                }
+                at = self.m.types.superclass(c);
+            }
+            let Some(field) = field else {
+                continue;
+            };
+            let targets = match self.m.types.resolve_method(class, field)? {
+                Resolution::One(target) => vec![target],
+                Resolution::Many { targets, .. } => targets,
+            };
+            for target in targets {
+                let owner = self.tast.fields()[target as usize].owner.get();
+                let owner = self.m.types.class_name(owner).to_owned();
+                let fun = self.m.types.fun_id(&owner, &name);
+                self.m.called.insert(fun);
+                self.m.request(target);
+            }
+        }
+        Ok(())
+    }
+
     /// A call of the method `name` of the class `class`, on `obj` and values already evaluated: the
     /// function the class hierarchy says, or the method table.
     pub(super) fn call_known_method(

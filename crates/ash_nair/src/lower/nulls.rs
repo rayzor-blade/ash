@@ -1,9 +1,11 @@
-//! `null`: the constant, and `==` and `!=` against it.
+//! `null`: the constant, `==` and `!=` against it, and the nullable numbers and booleans that
+//! a comparison or a condition meets.
 
 use air::v2::ir::*;
 use ash_tast::format::*;
 
 use super::{FnLower, Result};
+use crate::hl::HlType;
 
 impl<'m, 'a> FnLower<'m, 'a> {
     /// The constant `null`, of the type the typed program gives it.
@@ -72,5 +74,47 @@ impl<'m, 'a> FnLower<'m, 'a> {
             if_false: no,
         });
         Ok(())
+    }
+
+    /// `v` as the plain type a `Null<T>` wraps: a safe cast, as genhl reads a nullable that a
+    /// condition or an arithmetic operand meets. Any other value is as it was.
+    pub(super) fn unboxed(&mut self, v: ValueId) -> Result<ValueId> {
+        match self.m.types.table.types[self.val_ty(v)] {
+            HlType::Null(inner) => self.coerce(v, inner),
+            _ => Ok(v),
+        }
+    }
+
+    /// Both operands of a comparison at one type, as genhl's `common_type` has it. `==` between
+    /// a nullable and the type it wraps boxes the plain side into the nullable, so a null differs
+    /// from every value. Any other pair is unboxed and compared as a float if either side is.
+    pub(super) fn compare_operands(
+        &mut self,
+        eq: bool,
+        a: ValueId,
+        b: ValueId,
+    ) -> Result<(ValueId, ValueId)> {
+        let (ta, tb) = (self.val_ty(a), self.val_ty(b));
+        if ta == tb {
+            return Ok((a, b));
+        }
+        if eq {
+            match (&self.m.types.table.types[ta], &self.m.types.table.types[tb]) {
+                (HlType::Null(inner), _) if *inner == tb => {
+                    return Ok((a, self.coerce(b, ta)?));
+                }
+                (_, HlType::Null(inner)) if *inner == ta => {
+                    return Ok((self.coerce(a, tb)?, b));
+                }
+                _ => {}
+            }
+        }
+        let (a, b) = (self.unboxed(a)?, self.unboxed(b)?);
+        let (ta, tb) = (self.val_ty(a), self.val_ty(b));
+        if ta == tb {
+            return Ok((a, b));
+        }
+        let float = self.ty_of(HlType::F64);
+        Ok((self.coerce(a, float)?, self.coerce(b, float)?))
     }
 }

@@ -72,6 +72,80 @@ impl<'m, 'a> FnLower<'m, 'a> {
         Ok(dst)
     }
 
+    /// `Std.downcast(value, Class)`, which the typed program has as a call of a field it does not
+    /// name: genhl's `type_safe_cast` of the value against the class, then the value as an
+    /// instance of that class when it is one, and null when it is not. `None` when the callee
+    /// is anything else.
+    pub(super) fn std_downcast(
+        &mut self,
+        n: &NodeRec,
+        ids: &[u32],
+        callee: &NodeRec,
+    ) -> Result<Option<Option<ValueId>>> {
+        if ids.len() != 3 || self.tast.string(callee.b.get()) != "downcast" {
+            return Ok(None);
+        }
+        let owner = *self.tast.node(self.kid(callee, 0));
+        let target = *self.tast.node(ids[2]);
+        let is_class =
+            |t: &NodeRec| t.kind == node_kind::TYPE_EXPR && t.flags == module_kind::CLASS;
+        if !is_class(&owner)
+            || !is_class(&target)
+            || self.m.types.class_name(owner.a.get()) != "Std"
+        {
+            return Ok(None);
+        }
+        let want = self.node_ty(n)?;
+        let Some(value) = self.expr(ids[1])? else {
+            return Ok(Some(None));
+        };
+        let dynamic = self.ty_of(HlType::Dyn);
+        let value = self.coerce(value, dynamic)?;
+        let class = self.type_value_of(module_kind::CLASS, target.a.get())?;
+        let base = self
+            .m
+            .types
+            .class_id("hl.BaseType")
+            .ok_or("the program has no hl.BaseType")?;
+        let base = self.m.types.class_type(base, &[], false, None)?;
+        let boolean = self.ty_of(HlType::Bool);
+        let fun = self.std_native("type_safe_cast", &[base, dynamic], boolean);
+        let holds = self.value(boolean);
+        self.emit(Instr::Call {
+            dst: holds,
+            fun,
+            args: vec![class, value],
+        });
+        let out = self.temp(want);
+        let (yes, no, join) = (self.new_block(), self.new_block(), self.new_block());
+        self.terminate(Terminator::CondJump {
+            cond: CondKind::True,
+            a: holds,
+            b: None,
+            if_true: yes,
+            if_false: no,
+        });
+        self.seal(yes);
+        self.seal(no);
+        self.cur = Some(yes);
+        let cast = self.value(want);
+        self.emit(Instr::Cast {
+            kind: CastKind::UnsafeCast,
+            dst: cast,
+            src: value,
+        });
+        self.write_var(out, yes, cast);
+        self.jump(join);
+        self.cur = Some(no);
+        let none = self.value(want);
+        self.emit(Instr::Null { dst: none });
+        self.write_var(out, no, none);
+        self.jump(join);
+        self.seal(join);
+        self.cur = Some(join);
+        self.read_var(out, join).map(|v| Some(Some(v)))
+    }
+
     /// The intrinsics that deal in types: `$allTypes`, `$ttype`, `$tdyntype`, `$tkind`,
     /// `$enumIndex` and `$rethrow`. `None` when `name` is not one of them.
     pub(super) fn type_intrinsic(

@@ -78,6 +78,8 @@ struct FnLower<'m, 'a> {
     defs: Vec<FxHashMap<Var, ValueId>>,
     incomplete: Vec<Vec<(Var, ValueId)>>,
     phi_block: FxHashMap<ValueId, BlockId>,
+    /// Phis whose operands are still being collected: not yet fit to be called trivial.
+    building: FxHashSet<ValueId>,
     var_ty: FxHashMap<Var, TypeIx>,
     replace: FxHashMap<ValueId, ValueId>,
     /// `(where continue goes, where break goes)` for each open loop.
@@ -167,6 +169,7 @@ impl<'m, 'a> FnLower<'m, 'a> {
             defs: Vec::new(),
             incomplete: Vec::new(),
             phi_block: FxHashMap::default(),
+            building: FxHashSet::default(),
             var_ty: FxHashMap::default(),
             replace: FxHashMap::default(),
             loops: Vec::new(),
@@ -280,6 +283,7 @@ impl<'m, 'a> FnLower<'m, 'a> {
             defs: Vec::new(),
             incomplete: Vec::new(),
             phi_block: FxHashMap::default(),
+            building: FxHashSet::default(),
             var_ty: FxHashMap::default(),
             replace: FxHashMap::default(),
             loops: Vec::new(),
@@ -481,6 +485,7 @@ impl<'m, 'a> FnLower<'m, 'a> {
 
     fn add_phi_operands(&mut self, var: Var, phi: ValueId, b: BlockId) -> ValueId {
         let preds = self.preds[b.idx()].clone();
+        self.building.insert(phi);
         for p in preds {
             let v = self.read_var(var, p).unwrap_or(phi);
             if let Some(slot) = self.f.blocks[b.idx()]
@@ -491,11 +496,15 @@ impl<'m, 'a> FnLower<'m, 'a> {
                 slot.incoming.push((p, v));
             }
         }
+        self.building.remove(&phi);
         self.remove_trivial_phi(phi)
     }
 
     /// A phi whose operands are all one value (or itself) is that value.
     fn remove_trivial_phi(&mut self, phi: ValueId) -> ValueId {
+        if self.building.contains(&phi) {
+            return phi;
+        }
         let Some(b) = self.phi_block.get(&phi).copied() else {
             return phi;
         };

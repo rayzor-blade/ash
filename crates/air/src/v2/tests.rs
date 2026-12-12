@@ -5714,6 +5714,162 @@ fn inline_refuses_to_grow_the_caller_past_its_ceiling() {
     assert_eq!(any_call(&f), 1);
 }
 
+/// `spin(n)`: counts `i` up to `n` through a loop with a body past the tiny bound — findex 7.
+fn fix_callee_loop() -> (Vec<Opcode>, Vec<TypeRef>) {
+    // r0 n, r1 i, r2 one, r3 acc, r4 scratch
+    (
+        vec![
+            Opcode::Int {
+                dst: Reg(1),
+                ptr: RefInt(0),
+            },
+            Opcode::Int {
+                dst: Reg(2),
+                ptr: RefInt(1),
+            },
+            Opcode::Int {
+                dst: Reg(3),
+                ptr: RefInt(0),
+            },
+            Opcode::Int {
+                dst: Reg(4),
+                ptr: RefInt(0),
+            },
+            Opcode::Label,
+            Opcode::JSGte {
+                a: Reg(1),
+                b: Reg(0),
+                offset: 6,
+            },
+            Opcode::Add {
+                dst: Reg(4),
+                a: Reg(1),
+                b: Reg(2),
+            },
+            Opcode::Mul {
+                dst: Reg(4),
+                a: Reg(4),
+                b: Reg(1),
+            },
+            Opcode::Sub {
+                dst: Reg(4),
+                a: Reg(4),
+                b: Reg(2),
+            },
+            Opcode::Add {
+                dst: Reg(3),
+                a: Reg(3),
+                b: Reg(4),
+            },
+            Opcode::Add {
+                dst: Reg(1),
+                a: Reg(1),
+                b: Reg(2),
+            },
+            Opcode::JAlways { offset: -8 },
+            Opcode::Ret { ret: Reg(3) },
+        ],
+        vec![t(0); 5],
+    )
+}
+
+/// `tiny(n)`: a loop of a few instructions — findex 7.
+fn fix_callee_loop_tiny() -> (Vec<Opcode>, Vec<TypeRef>) {
+    // r0 n, r1 i, r2 one
+    (
+        vec![
+            Opcode::Int {
+                dst: Reg(1),
+                ptr: RefInt(0),
+            },
+            Opcode::Int {
+                dst: Reg(2),
+                ptr: RefInt(1),
+            },
+            Opcode::Label,
+            Opcode::JSGte {
+                a: Reg(1),
+                b: Reg(0),
+                offset: 2,
+            },
+            Opcode::Add {
+                dst: Reg(1),
+                a: Reg(1),
+                b: Reg(2),
+            },
+            Opcode::JAlways { offset: -4 },
+            Opcode::Ret { ret: Reg(1) },
+        ],
+        vec![t(0); 3],
+    )
+}
+
+/// `caller(a)` calls `f7(a)` from inside a counted loop.
+fn fix_caller_call_in_loop() -> (Vec<Opcode>, Vec<TypeRef>) {
+    // r0 a, r1 k, r2 one, r3 result
+    (
+        vec![
+            Opcode::Int {
+                dst: Reg(1),
+                ptr: RefInt(0),
+            },
+            Opcode::Int {
+                dst: Reg(2),
+                ptr: RefInt(1),
+            },
+            Opcode::Label,
+            Opcode::JSGte {
+                a: Reg(1),
+                b: Reg(0),
+                offset: 3,
+            },
+            Opcode::Call1 {
+                dst: Reg(3),
+                fun: RefFun(7),
+                arg0: Reg(0),
+            },
+            Opcode::Add {
+                dst: Reg(1),
+                a: Reg(1),
+                b: Reg(2),
+            },
+            Opcode::JAlways { offset: -5 },
+            Opcode::Ret { ret: Reg(1) },
+        ],
+        vec![t(0); 4],
+    )
+}
+
+#[test]
+fn inline_refuses_a_loop_callee_outside_any_loop() {
+    let (ops, tys) = fix_caller_call1();
+    let info = bodies(&[(7, fix_callee_loop())]);
+    let mut f = lower(&ops, &tys).expect("lower");
+    let stats = run_pass(&mut f, &Inlining::new(&info), PassOptions::default());
+    assert_eq!(stats.inlined, 0, "{}", f.dump());
+    assert_eq!(any_call(&f), 1);
+}
+
+#[test]
+fn inline_takes_a_loop_callee_inside_a_loop() {
+    let (ops, tys) = fix_caller_call_in_loop();
+    let info = bodies(&[(7, fix_callee_loop())]);
+    let mut f = lower(&ops, &tys).expect("lower");
+    let stats = run_pass(&mut f, &Inlining::new(&info), PassOptions::default());
+    assert_eq!(stats.inlined, 1, "{}", f.dump());
+    assert_eq!(any_call(&f), 0);
+}
+
+#[test]
+fn inline_takes_a_tiny_loop_callee_outside_any_loop() {
+    let (ops, tys) = fix_caller_call1();
+    let info = bodies(&[(7, fix_callee_loop_tiny())]);
+    let mut f = lower(&ops, &tys).expect("lower");
+    let stats = run_pass(&mut f, &Inlining::new(&info), PassOptions::default());
+    assert_eq!(stats.inlined, 1, "{}", f.dump());
+    assert_eq!(any_call(&f), 0);
+}
+
 #[test]
 fn inline_takes_a_tiny_callee_past_the_ceiling() {
     let (ops, tys) = fix_caller_call2();

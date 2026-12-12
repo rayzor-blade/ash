@@ -1,6 +1,7 @@
 //! Inlining of direct calls to bytecode functions.
 
 use super::{Pass, PassOptions, PassStats, compact_values};
+use crate::v2::analysis::{CfgInfo, LoopForest};
 use crate::v2::ir::*;
 use crate::v2::module::ModuleInfo;
 use crate::v2::verify::verify;
@@ -71,7 +72,11 @@ use std::sync::OnceLock;
 ///   rather than hoped for. The relative bound is the one that holds across
 ///   manager rounds; the depth vector starts over each round. A callee of at
 ///   most [`TINY_CALLEE`] instructions is exempt from the size bounds, up to
-///   [`TINY_OVER_CAP_SITES`] times per function.
+///   [`TINY_OVER_CAP_SITES`] times per function;
+/// * **a loop is not copied into straight-line code** — a callee of more than
+///   [`TINY_CALLEE`] instructions that contains a loop is refused at a call
+///   site outside every loop: the loop dominates the call's cost, and the
+///   copy only grows the caller.
 pub struct Inlining<'m> {
     info: &'m dyn ModuleInfo,
     /// Lowered callee bodies, so a callee inlined at several sites is lowered
@@ -80,6 +85,8 @@ pub struct Inlining<'m> {
     /// Whether a callee transitively reaches a stack-capture native. These
     /// functions must retain their physical frame; see the module guarantee.
     stack_sensitive: RefCell<FxHashMap<usize, bool>>,
+    /// Whether a callee's body contains a loop.
+    has_loop: RefCell<FxHashMap<usize, bool>>,
     /// The function's instruction count before the first inline, recorded on
     /// the first `run`. One `Inlining` serves one function's pipeline, so this
     /// is the baseline [`GROWTH_LIMIT`] measures against — unlike the per-run
@@ -97,6 +104,7 @@ impl<'m> Inlining<'m> {
             info,
             cache: RefCell::new(FxHashMap::default()),
             stack_sensitive: RefCell::new(FxHashMap::default()),
+            has_loop: RefCell::new(FxHashMap::default()),
             original_size: Cell::new(None),
             self_expanded: Cell::new(0),
             tiny_over_cap: Cell::new(0),
@@ -117,6 +125,14 @@ impl<'m> Inlining<'m> {
             .map(Rc::new);
         self.cache.borrow_mut().insert(findex, lowered.clone());
         lowered
+    }
+
+    fn callee_has_loop(&self, findex: usize, g: &Function) -> bool {
+        *self
+            .has_loop
+            .borrow_mut()
+            .entry(findex)
+            .or_insert_with(|| !LoopForest::analyze(g, &CfgInfo::build(g)).is_empty())
     }
 
     fn is_stack_sensitive(&self, findex: usize) -> bool {
@@ -325,6 +341,22 @@ impl Inlining<'_> {
                     }
                     continue;
                 }
+                // A callee that loops spends its time in the loop, so the call it replaces is not
+                // the cost, and copying it into a caller that does not loop only enlarges what
+                // that caller compiles and enters.
+                if !self_call
+                    && size > TINY_CALLEE
+                    && self.callee_has_loop(*fun, &g)
+                    && !site_in_loop(f, BlockId(b as u32))
+                {
+                    if explain_refusals() {
+                        eprintln!(
+                            "[inline-why] caller={:?} callee={fun} refused: loop callee outside a loop",
+                            f.findex
+                        );
+                    }
+                    continue;
+                }
                 if self_call {
                     self.self_expanded.set(self.self_expanded.get() + 1);
                 }
@@ -336,6 +368,13 @@ impl Inlining<'_> {
         }
         None
     }
+}
+
+/// Whether block `b` of `f` lies inside a natural loop.
+fn site_in_loop(f: &Function, b: BlockId) -> bool {
+    LoopForest::analyze(f, &CfgInfo::build(f))
+        .innermost_of(b)
+        .is_some()
 }
 
 /// `ASH_INLINE_WHY` set: print each refusal to stderr. Read once; safe to leave on.

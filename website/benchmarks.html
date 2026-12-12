@@ -232,6 +232,16 @@
       color: #8a7a63
     }
 
+    /* The end of a Haxe source bar that runs past the track. */
+    .seg-cut {
+      position: absolute;
+      top: 0;
+      right: 0;
+      bottom: 0;
+      width: 14px;
+      background: repeating-linear-gradient(135deg, rgba(255, 255, 255, .6) 0 3px, transparent 3px 6px)
+    }
+
     .seg-hl2 {
       height: 100%;
       background: #8a6a4a
@@ -327,6 +337,9 @@
             <span style="display:flex;align-items:center;gap:7px;white-space:nowrap"><span
                 style="width:11px;height:11px;border-radius:2px;background:#a8703c;display:inline-block"></span>Ash</span>
             <span style="display:flex;align-items:center;gap:7px;white-space:nowrap"><span
+                style="width:11px;height:11px;border-radius:2px;background:#dcbf9d;display:inline-block"></span>Haxe
+              compiler <span style="color:#8a807a">(Haxe source rows)</span></span>
+            <span style="display:flex;align-items:center;gap:7px;white-space:nowrap"><span
                 style="width:11px;height:11px;border-radius:2px;background:#8a6a4a;display:inline-block"></span>HashLink
               hl2-ir</span>
             <span style="display:flex;align-items:center;gap:7px;white-space:nowrap"><span
@@ -354,6 +367,11 @@
         <div id="bench-footnote" style="padding:14px 24px;font-size:12px;color:#8a807a;line-height:1.6">Bars show median
           elapsed time for checksum-verified runs.
           The <code>Ash</code> row uses its default hybrid mode.
+          The <code>Ash Haxe</code> rows time one <code>ash run build.hxml</code> per run, so the
+          Haxe compiler is part of the time. The dark segment is the part an <code>.hl</code> run also pays, and it
+          lines up with the <code>Ash</code> row. The light segment is the compiler's time on top, and the bar is
+          cut at the end of the track when it is longer. The row marked <code>cold</code> starts every run with an
+          empty compiler cache, and the other starts with the cache filled. Hover over a timing to see the phases.
           <strong style="color:#5c5450">Compilation time depends on the execution mode.</strong>
           <code>Ash AOT</code> and <code>HashLink/C</code>, tagged <span class="aot-tag">AOT</span>, are compiled
           to native binaries before timing starts. Their builds take one to six seconds, excluded from the bars.
@@ -436,7 +454,10 @@
 
           var baseline = hl ? hl.median_ms : null;
           var fastest = Math.min.apply(null, rows.map(function (r) { return r.median_ms; }));
-          var maxVal = Math.max.apply(null, rows.map(function (r) { return r.median_ms; }));
+          // The Haxe source rows add the compiler to their time, so they would set the
+          // scale for the row they sit in; their bars are cut at the track instead.
+          var scaled = rows.filter(function (r) { return r.engine !== 'ash-nair'; });
+          var maxVal = Math.max.apply(null, (scaled.length ? scaled : rows).map(function (r) { return r.median_ms; }));
           // The longest bar fills 90% of the track, like the mock's 1.00 row.
           var unit = 90 / maxVal;
 
@@ -451,6 +472,9 @@
             var line = el('div', 'bench-line');
             var label = el('div', 'bench-label');
             label.textContent = r.label + (r.engine === 'ash' && r.mode && r.mode !== 'hybrid-auto' ? ' (' + r.mode + ')' : '');
+            label.title = r.engine === 'ash-nair'
+              ? 'Ash built from Haxe source with ash run build.hxml, ' + (r.cache || 'warm') + ' compiler cache'
+              : r.label;
             if (r.kind === 'aot') {
               var tag = el('span', 'aot-tag');
               tag.textContent = 'AOT';
@@ -461,18 +485,37 @@
 
             var track = el('div', 'bench-track');
             var total = r.median_ms * unit;
-            var segClass = r.engine === 'ash' ? 'seg-exec'
+            var segClass = r.engine === 'ash' || r.engine === 'ash-nair' ? 'seg-exec'
               : r.engine === 'ash-aot' ? 'seg-aot'
                 : r.engine === 'hashlink-c' ? 'seg-hlc'
                   : r.engine === 'hxjvm' ? 'seg-jvm'
                     : r.engine === 'hashlink-hl2' ? 'seg-hl2' : 'seg-hl';
-            var seg = el('div', segClass);
-            seg.style.width = Math.max(total, 1.2) + '%';
-            track.appendChild(seg);
+            // A Haxe source row is one `ash run build.hxml`. The dark part is what an .hl run
+            // of the program also pays, so it lines up with the Ash row; the light part is the
+            // Haxe compiler's time on top of it, and is cut at the end of the track.
+            var split = r.engine === 'ash-nair' && typeof r.compiler_ms === 'number' && typeof r.engine_ms === 'number';
+            if (split) {
+              // `flex: none` so that a long compiler part is cut at the track, not squeezed.
+              var engineSeg = el('div', 'seg-exec');
+              engineSeg.style.cssText = 'flex:none;width:' + Math.max(r.engine_ms * unit, 0.6) + '%';
+              track.appendChild(engineSeg);
+              var compileSeg = el('div', 'seg-compile');
+              compileSeg.style.cssText = 'flex:none;width:' + (r.compiler_ms * unit) + '%';
+              track.appendChild(compileSeg);
+              if (total > 100) {
+                track.style.position = 'relative';
+                track.appendChild(el('div', 'seg-cut'));
+                track.title = 'The bar is cut at the end of the track; the number is the full time';
+              }
+            } else {
+              var seg = el('div', segClass);
+              seg.style.width = Math.max(total, 1.2) + '%';
+              track.appendChild(seg);
+            }
             line.appendChild(track);
 
             var num = el('div', 'bench-num');
-            num.style.color = r.engine === 'ash' ? '#a8703c' : r.engine === 'ash-aot' ? '#7a4a1e' : r.engine === 'hashlink-c' ? '#5c5450' : r.engine === 'hxjvm' ? '#6e7f8c' : r.engine === 'hashlink-hl2' ? '#8a6a4a' : '#8a807a';
+            num.style.color = r.engine === 'ash' || r.engine === 'ash-nair' ? '#a8703c' : r.engine === 'ash-aot' ? '#7a4a1e' : r.engine === 'hashlink-c' ? '#5c5450' : r.engine === 'hxjvm' ? '#6e7f8c' : r.engine === 'hashlink-hl2' ? '#8a6a4a' : '#8a807a';
             var ms = el('span', 'ms');
             ms.textContent = fmtMs(r.median_ms);
             if (r.median_ms === fastest) ms.style.fontWeight = '700';
@@ -510,8 +553,17 @@
               ab.title = abNote.slice(3);
               num.appendChild(ab);
             }
+            // The phases of a Haxe source row, as the sweep's profiler read them.
+            var phaseNote = '';
+            if (r.phases_ms) {
+              var ph = r.phases_ms;
+              phaseNote = ' · ' + (r.cache || 'warm') + ' compiler cache: Haxe compiler ' +
+                fmtMs(r.compiler_ms) + ' (locate ' + fmtMs(ph['haxe locate']) + ', compile ' + fmtMs(ph['haxe compile']) +
+                '), then ' + fmtMs(r.engine_ms) + ' for what an .hl run also pays (nAIR lowering ' +
+                fmtMs(ph['nair lower']) + ', run ' + fmtMs(ph['run']) + ')';
+            }
             num.title = fmtMs(r.median_ms) + ' median of ' + (r.runs || '?') + ' runs' +
-              modesNote + abNote +
+              phaseNote + modesNote + abNote +
               (r.aot_build_ms ? ' · AOT build excluded' : '') +
               (r.gc && r.gc.collections != null
                 ? ' · GC ' + r.gc.collections + ' collections, ' +

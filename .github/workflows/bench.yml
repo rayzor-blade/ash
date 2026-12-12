@@ -95,6 +95,7 @@ jobs:
         run: |
           python3 tests/ash_bench_test.py
           python3 tests/tree_fusion_bench_test.py
+          python3 tests/merge_bench_site_test.py
 
       - name: Install LLVM 21 toolchain
         run: |
@@ -317,10 +318,23 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  # The Haxe compiler and the ash_tast plugin, for the lane that builds each
+  # benchmark from its Haxe source and runs it on nAIR. It builds beside
+  # `build`, so it adds no wall time, and the legs below take what it
+  # produces if it succeeds and publish without that lane if it does not.
+  haxe-bundle:
+    name: Haxe compiler bundle
+    if: ${{ github.event_name != 'workflow_run' && !inputs.tree_fusion_only }}
+    uses: ./.github/workflows/haxe_bundle.yml
+    with:
+      targets: '["linux-x86_64"]'
+
   benchmark:
-    if: ${{ !inputs.tree_fusion_only }}
+    # An explicit condition, because the default one would skip every leg when
+    # the bundle build fails; the lane that needs the bundle checks for it.
+    if: ${{ !cancelled() && !inputs.tree_fusion_only && needs.build.result == 'success' }}
     name: bench (${{ matrix.bench }})
-    needs: build
+    needs: [build, haxe-bundle]
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
@@ -361,6 +375,13 @@ jobs:
         with:
           name: bench-toolchain
           path: dist
+
+      # Absent when the bundle build failed; the Haxe source lane then skips.
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: ash-haxe-linux-x86_64
+          path: dist/haxe
 
       - name: Unpack the toolchain
         run: |
@@ -463,6 +484,33 @@ jobs:
             --diagnostics-dir "parts/diagnostics-${{ matrix.bench }}" \
             "${AB[@]}" \
             --out-json "parts/ash-${{ matrix.bench }}.json"
+
+      # The same benchmark built from its Haxe source: each sample is one
+      # `ash run build.hxml`, the compiler included. Warm and cold are two
+      # modes with their own samples. No A/B base here: the base build is the
+      # previous sweep's commit, which may not have the command. After the
+      # numbers above so its compiler runs cannot disturb them, and
+      # best-effort so this lane never costs a leg its other rows.
+      - name: Bench ash from Haxe source (${{ matrix.bench }})
+        if: ${{ hashFiles('dist/haxe/ash-haxe-linux-x86_64.tar.gz') != '' }}
+        continue-on-error: true
+        run: |
+          BENCHES="${{ matrix.bench }}"
+          if [ "$BENCHES" = fib ]; then BENCHES=fib,fib_calls; fi
+          ./scripts/ash_bench.py \
+            --benchmarks "$BENCHES" \
+            --modes hybrid-auto-nair,hybrid-auto-nair-cold \
+            --iterations 7 \
+            --warmups 1 \
+            --include-slow \
+            --timeout-scale 3 \
+            --ignore-load \
+            --haxe-archive dist/haxe/ash-haxe-linux-x86_64.tar.gz \
+            --out-json "parts/ash-nair-${{ matrix.bench }}.json"
+
+      - name: Note a missing Haxe bundle
+        if: ${{ hashFiles('dist/haxe/ash-haxe-linux-x86_64.tar.gz') == '' }}
+        run: echo "::warning::no Haxe compiler bundle; publishing without the Haxe source rows"
 
       # NOT profile-guided, deliberately. Marking the fiber poll `cold` gets
       # the same number without one -- 101.4ms against the profile's 101.2ms

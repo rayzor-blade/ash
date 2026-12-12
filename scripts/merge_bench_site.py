@@ -30,7 +30,13 @@ Output is one compact `results.json`:
             -- base on like modes when both sides have the same mode shape,
           gc: {collections, pause_total_ms, pause_max_ms, bytes_allocated_mb,
                live_blocks} when the sweep ran with --gc-stats,
-          min_ms, max_ms, runs, checksum } ] } ] }
+          min_ms, max_ms, runs, checksum },
+        { engine: "ash-nair", label, mode, cache: "warm"|"cold", status, median_ms,
+          min_ms, max_ms, runs, checksum,
+            -- one `ash run build.hxml` per sample, so the Haxe compiler is in the time;
+            -- engine_ms is what an .hl run of the program also pays, compiler_ms the rest, and
+            -- they add up to median_ms; phases_ms holds the median of each of the four phases
+          } ] } ] }
 
 The page treats the HashLink JIT row as the 1.00 baseline when present and
 falls back to absolute milliseconds when it is not — so a runner without a
@@ -113,7 +119,7 @@ def ash_row(docs: list[dict], bench: str) -> dict | None:
         r
         for doc in docs
         for r in doc.get("results", [])
-        if r.get("benchmark") == bench
+        if r.get("benchmark") == bench and r.get("frontend") != "haxe"
     ]
     if not rows:
         return None
@@ -178,6 +184,67 @@ def ash_row(docs: list[dict], bench: str) -> dict | None:
             **wall_fields(base.get("wall_ms"), base.get("samples_ms")),
             "delta_pct": round(ab["delta_pct"], 2) if ab else None,
         }
+    return row
+
+
+# The Haxe-source lane: each sample is one `ash run build.hxml`, so the compiler is in the
+# time. Warm and cold are separate modes with separate samples, and so separate rows.
+NAIR_MODES = [
+    ("hybrid-auto-nair", "Ash Haxe, warm"),
+    ("hybrid-auto-nair-cold", "Ash Haxe, cold"),
+]
+
+# The phases of a Haxe-source sample that the page names, in the order they run.
+NAIR_PHASES = ("haxe locate", "haxe compile", "nair lower", "run")
+
+
+def nair_row(docs: list[dict], bench: str, mode: str, label: str) -> dict | None:
+    """The Haxe-source row of `bench` in `mode`, or None when no sweep produced an OK one.
+
+    `engine_ms` is the median of the part of each sample that is not the Haxe compiler: the
+    part an .hl run of the same program also pays. `compiler_ms` is the rest of the median.
+    The two add up to `median_ms`, so the page can draw them as one bar.
+    """
+    pick = next(
+        (
+            r
+            for doc in docs
+            for r in doc.get("results", [])
+            if r.get("benchmark") == bench
+            and r.get("mode") == mode
+            and r.get("frontend") == "haxe"
+            and r.get("status") == "OK"
+            and r.get("wall_ms")
+        ),
+        None,
+    )
+    if pick is None:
+        return None
+    row = {
+        "engine": "ash-nair",
+        "kind": "jit",
+        "label": label,
+        "mode": mode,
+        "cache": pick.get("cache"),
+        "status": "OK",
+        "detail": pick.get("detail", ""),
+    }
+    checksum = (pick.get("checksum") or {}).get("value")
+    if checksum:
+        row["checksum"] = checksum
+    row.update(wall_fields(pick.get("wall_ms"), pick.get("samples_ms")))
+    phases = pick.get("phases_ms") or {}
+    named = {
+        p: round(phases[p]["median_ms"], 2)
+        for p in NAIR_PHASES
+        if isinstance(phases.get(p), dict) and phases[p].get("median_ms") is not None
+    }
+    engine = phases.get("engine") or {}
+    if len(named) == len(NAIR_PHASES) and engine.get("median_ms") is not None:
+        row["phases_ms"] = named
+        part = min(engine["median_ms"], row["median_ms"])
+        row["engine_ms"] = round(part, 2)
+        row["compiler_ms"] = round(row["median_ms"] - part, 2)
     return row
 
 
@@ -287,6 +354,10 @@ def main() -> int:
         row = ash_row(ash_docs, name)
         if row:
             rows.append(row)
+        for mode, label in NAIR_MODES:
+            row = nair_row(ash_docs, name, mode, label)
+            if row:
+                rows.append(row)
         for doc in hl_docs:
             row = hl_row(doc, name, "hashlink-hl2")
             if row:

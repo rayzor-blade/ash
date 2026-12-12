@@ -10,6 +10,11 @@ name: haxe bundle
 
 on:
   workflow_call:
+    inputs:
+      targets:
+        description: JSON list of the targets to build; empty builds all three
+        type: string
+        default: ""
   workflow_dispatch:
   pull_request:
     paths:
@@ -24,18 +29,14 @@ permissions:
 jobs:
   bundle:
     name: bundle (${{ matrix.target }})
-    runs-on: ${{ matrix.os }}
+    # An `include` entry per target would add a combination for every target the
+    # input leaves out, so the runner is derived from the name instead.
+    runs-on: ${{ startsWith(matrix.target, 'macos') && 'macos-15' || endsWith(matrix.target, 'aarch64') && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-24.04
-            target: linux-x86_64
-          - os: ubuntu-24.04-arm
-            target: linux-aarch64
-          - os: macos-15
-            target: macos-aarch64
+        target: ${{ fromJSON(inputs.targets || '["linux-x86_64","linux-aarch64","macos-aarch64"]') }}
     steps:
       - uses: actions/checkout@v4
 

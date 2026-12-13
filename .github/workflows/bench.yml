@@ -815,9 +815,15 @@ jobs:
 
       - uses: actions/configure-pages@v5
 
+      # A re-run of this job in the same run uploads a second artifact, and
+      # deploy-pages refuses a run that holds more than one called github-pages,
+      # so each attempt names its own.
       - uses: actions/upload-pages-artifact@v3
         with:
+          name: github-pages-${{ github.run_attempt }}
           path: website
 
       - id: deployment
         uses: actions/deploy-pages@v4
+        with:
+          artifact_name: github-pages-${{ github.run_attempt }}

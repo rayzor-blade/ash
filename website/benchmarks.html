@@ -192,6 +192,47 @@
     .ab-slower { color: #a8482c }
     .ab-flat { opacity: 0.6 }
 
+    /* Warm/cold switch for the Haxe source rows: a pair of pressed-state buttons. */
+    .cache-switch {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-family: 'IBM Plex Mono', monospace;
+      font-size: 12px;
+      color: #5c5450;
+      white-space: nowrap
+    }
+
+    .cache-switch .opts {
+      display: inline-flex;
+      border: 1px solid rgba(34, 29, 26, 0.2);
+      border-radius: 6px;
+      overflow: hidden
+    }
+
+    .cache-switch button {
+      font: inherit;
+      padding: 3px 10px;
+      border: 0;
+      background: none;
+      color: #5c5450;
+      cursor: pointer
+    }
+
+    .cache-switch button + button {
+      border-left: 1px solid rgba(34, 29, 26, 0.2)
+    }
+
+    .cache-switch button[aria-pressed="true"] {
+      background: #221d1a;
+      color: #fff
+    }
+
+    .cache-switch button:focus-visible {
+      outline: 2px solid #a8703c;
+      outline-offset: -2px
+    }
+
     .seg-hl {
       height: 100%;
       background: #c7bdb2
@@ -324,6 +365,13 @@
         fasta, k-nucleotide, regex-redux, reverse complement), and several kinds of function calls. They compare Ash with HashLink's
         released JIT, the experimental hl2-ir JIT, compiled HL/C output, and Haxe's JVM target. Results are checked
         against accepted checksums and published by a daily CI sweep.</p>
+      <p style="font-size:clamp(15px,1.6vw,17px);line-height:1.65;color:#5c5450;max-width:680px;margin:14px 0 0">The
+        <code>Ash</code> row runs a prebuilt HashLink bytecode (<code>.hl</code>) file. The <code>Ash Haxe</code> row
+        starts from the Haxe source instead. Each run is one <code>ash run build.hxml</code>: Ash compiles the
+        program with a Haxe compiler bundle that it keeps in a cache, lowers the result straight to Ash's own
+        intermediate representation, and runs it. That row therefore includes the compiler's time. The switch above
+        the table chooses whether each run starts with the cache filled (warm) or empty (cold, so the run unpacks the
+        compiler first).</p>
 
       <div
         style="margin-top:32px;background:#ffffff;border:1px solid rgba(34,29,26,0.12);border-radius:12px;overflow:hidden">
@@ -349,9 +397,19 @@
                 style="width:11px;height:11px;border-radius:2px;background:#6e7f8c;display:inline-block"></span>Haxe
               JVM</span>
           </div>
-          <div id="bench-scale-note"
-            style="font-family:'IBM Plex Mono',monospace;font-size:11px;color:#8a807a;white-space:nowrap">lower is
-            better · median ms · 1.00× = HashLink JIT total</div>
+          <div style="display:flex;flex-wrap:wrap;gap:18px;align-items:center">
+            <div class="cache-switch" id="cache-switch" style="display:none"
+              title="Applies to the Haxe source rows: whether each run starts with the Haxe compiler cache filled (warm) or empty (cold)">
+              <span>Haxe compiler cache</span>
+              <span class="opts" role="group" aria-label="Haxe compiler cache">
+                <button type="button" data-cache="warm" aria-pressed="true">warm</button>
+                <button type="button" data-cache="cold" aria-pressed="false">cold</button>
+              </span>
+            </div>
+            <div id="bench-scale-note"
+              style="font-family:'IBM Plex Mono',monospace;font-size:11px;color:#8a807a;white-space:nowrap">lower is
+              better · median ms · 1.00× = HashLink JIT total</div>
+          </div>
         </div>
         <div id="bench-rows">
           <div class="bench-row" id="bench-loading" style="border-bottom:none">
@@ -370,8 +428,10 @@
           The <code>Ash Haxe</code> rows time one <code>ash run build.hxml</code> per run, so the
           Haxe compiler is part of the time. The dark segment is the part an <code>.hl</code> run also pays, and it
           lines up with the <code>Ash</code> row. The light segment is the compiler's time on top, and the bar is
-          cut at the end of the track when it is longer. The row marked <code>cold</code> starts every run with an
-          empty compiler cache, and the other starts with the cache filled. Hover over a timing to see the phases.
+          cut at the end of the track when it is longer. The table shows the warm row, which starts every run with the
+          compiler cache filled. The switch above the table shows the cold row instead, which starts every run with an
+          empty cache. Only the Haxe source rows have a cold variant, so the switch changes only those rows.
+          Hover over a timing to see the phases.
           <strong style="color:#5c5450">Compilation time depends on the execution mode.</strong>
           <code>Ash AOT</code> and <code>HashLink/C</code>, tagged <span class="aot-tag">AOT</span>, are compiled
           to native binaries before timing starts. Their builds take one to six seconds, excluded from the bars.
@@ -441,6 +501,10 @@
         return x >= 10000 ? (x / 1000).toFixed(1) + 's' : Math.round(x) + 'ms';
       }
 
+      // Which variant of the Haxe source rows the table shows; the other engines have one.
+      var cacheMode = 'warm';
+      var benchData = null;
+
       function renderRows(data) {
         var mount = document.getElementById('bench-rows');
         mount.textContent = '';
@@ -448,7 +512,10 @@
 
         data.benchmarks.forEach(function (b, idx) {
           var hl = b.rows.find(function (r) { return r.engine === 'hashlink-jit' && r.status === 'OK' && typeof r.median_ms === 'number' && r.median_ms > 0; });
-          var rows = b.rows.filter(function (r) { return r.status === 'OK' && typeof r.median_ms === 'number' && r.median_ms > 0; });
+          var rows = b.rows.filter(function (r) {
+            return r.status === 'OK' && typeof r.median_ms === 'number' && r.median_ms > 0 &&
+              (r.engine !== 'ash-nair' || (r.cache || 'warm') === cacheMode);
+          });
           if (!rows.length) return;
           if (hl) anyBaseline = true;
 
@@ -632,6 +699,17 @@
         }
       }
 
+      var cacheButtons = document.querySelectorAll('#cache-switch button');
+      cacheButtons.forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          cacheMode = btn.getAttribute('data-cache');
+          cacheButtons.forEach(function (o) {
+            o.setAttribute('aria-pressed', o === btn ? 'true' : 'false');
+          });
+          if (benchData) renderRows(benchData);
+        });
+      });
+
       fetch('bench/results.json', { cache: 'no-cache' })
         .then(function (r) {
           if (!r.ok) throw new Error('HTTP ' + r.status);
@@ -641,6 +719,12 @@
           if (!data || !Array.isArray(data.benchmarks) || !data.benchmarks.length) {
             throw new Error('empty results');
           }
+          benchData = data;
+          // The switch only means something when the sweep carries Haxe source rows.
+          var hasNair = data.benchmarks.some(function (b) {
+            return b.rows.some(function (r) { return r.engine === 'ash-nair'; });
+          });
+          if (hasNair) document.getElementById('cache-switch').style.display = '';
           renderRows(data);
         })
         .catch(function (err) {

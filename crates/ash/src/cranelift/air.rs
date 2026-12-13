@@ -256,7 +256,7 @@ pub fn retier_enabled() -> bool {
 
 /// The exits for one compile. `own_header` is the loop an OSR entry is rooted
 /// at: the frame that runs the entry is in that loop, so it carries an exit
-/// when the loop is a leaf, nested or not.
+/// for it, whether the loop has loops inside it or sits inside another.
 pub(super) fn retier_state_for(
     findex: usize,
     program: usize,
@@ -297,8 +297,7 @@ pub(super) fn retier_state_for(
         .or_default();
     let mut exits = HashMap::new();
     for h in plan.entry_headers {
-        if !retier_worth_polling(&forest, h) && !(own_header == Some(h) && is_leaf_loop(&forest, h))
-        {
+        if !retier_worth_polling(&forest, h) && own_header != Some(h) {
             // A straight-line entry has no loop to name.
             if log && forest.loops.iter().any(|l| l.header.0 == h) {
                 eprintln!("[retier] findex={findex} header={h}: no exit, not an un-nested leaf loop");
@@ -343,14 +342,6 @@ pub(super) fn retier_state_for(
         exits.insert(h, site);
     }
     exits
-}
-
-fn is_leaf_loop(forest: &air::v2::LoopForest, header: u32) -> bool {
-    forest
-        .innermost_first()
-        .into_iter()
-        .find(|&l| forest.get(l).header.0 == header)
-        .is_some_and(|l| forest.get(l).children.is_empty())
 }
 
 /// Whether a loop header should carry a re-tier exit.

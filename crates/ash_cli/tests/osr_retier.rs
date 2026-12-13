@@ -21,6 +21,7 @@ fn fixture(main: &str) -> PathBuf {
             "TestOsrRefBeforeLoop" => "test_osr_ref_before_loop.hl",
             "TestOsrF32" => "test_osr_f32.hl",
             "TestOsrNested" => "test_osr_nested.hl",
+            "TestOsrOuterLoop" => "test_osr_outer_loop.hl",
             "TestOsrLatches" => "test_osr_latches.hl",
             _ => panic!("unknown fixture"),
         };
@@ -263,6 +264,37 @@ fn a_frame_in_a_nested_loop_leaves_through_its_own_loops_exit() {
         log.lines()
             .any(|l| l.starts_with("[retier] taken ") && l.ends_with("source=osr")),
         "no frame left its nested loop for the top tier\n{log}"
+    );
+}
+
+/// A frame that entered a loop with a loop inside it is in that loop, so the entry carries the
+/// exit for it as well: the loop inside never runs here, and the frame still has to leave.
+#[test]
+fn a_frame_in_a_loop_with_a_loop_inside_leaves_through_its_exit() {
+    let hl = fixture("TestOsrOuterLoop");
+    let (interp, _) = run_for(&hl, &["--mode", "interp"], &[], "outer=");
+    let (answer, log) = run_for(
+        &hl,
+        &[
+            "--mode",
+            "hybrid",
+            "--jit-threshold",
+            "1",
+            "--opt-threshold",
+            "10000",
+        ],
+        &[
+            ("ASH_CL_RETIER", "1"),
+            ("ASH_TEST_RETIER_AFTER", "4096"),
+            ("ASH_OSR_LOG", "1"),
+        ],
+        "outer=",
+    );
+    assert_eq!(answer, interp, "{log}");
+    assert!(
+        log.lines()
+            .any(|l| l.starts_with("[retier] taken ") && l.ends_with("source=osr")),
+        "no frame left its outer loop for the top tier\n{log}"
     );
 }
 

@@ -266,6 +266,33 @@ fn a_frame_in_a_nested_loop_leaves_through_its_own_loops_exit() {
     );
 }
 
+/// Nothing forces the hand-off here. The program is a real benchmark whose frame sits in a
+/// short loop inside long-running ones, and the exit of the loop it is in has to be reached
+/// although the polls of the other loops see the publication first: otherwise the top tier is
+/// built and never used. Which loop the frame enters, and whether the entry builds finish
+/// before the program does, vary from run to run, so the hand-off has to be taken in several of
+/// the runs rather than in one.
+#[test]
+fn a_frame_in_short_loops_takes_the_top_tier_on_its_own() {
+    let hl = tests_dir().join("bench_fannkuchredux.hl");
+    assert!(hl.exists(), "missing compiled benchmark: {}", hl.display());
+    let (runs, wanted) = (7, 3);
+    let mut taken = 0;
+    let mut last = String::new();
+    for _ in 0..runs {
+        let (answer, log) = run_for(&hl, &["--mode", "hybrid"], &[("ASH_OSR_LOG", "1")], "73196");
+        assert_eq!(answer, "73196");
+        if log.lines().any(|l| l.starts_with("[retier] taken ")) {
+            taken += 1;
+        }
+        last = log;
+    }
+    assert!(
+        taken >= wanted,
+        "the frame left for the top tier in {taken} of {runs} runs, wanted {wanted}\n{last}"
+    );
+}
+
 /// A `continue` is a second jump back to the loop header. Both entry builders
 /// take the loop's state from the interpreter and run whichever blocks come
 /// next, so a loop with several ways back is entered like any other and gives

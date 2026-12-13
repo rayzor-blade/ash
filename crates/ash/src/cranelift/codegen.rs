@@ -283,6 +283,7 @@ pub fn lower_air_function(
             is_osr: false,
             retier_test_count: None,
             fiber_poll_epoch_slot: None,
+            retier_epoch_slot: None,
             outer_headers: Vec::new(),
             pos_chains: Vec::new(),
             pos_index: HashMap::new(),
@@ -395,6 +396,7 @@ pub fn compile_osr_entry(
             is_osr: true,
             retier_test_count: None,
             fiber_poll_epoch_slot: None,
+            retier_epoch_slot: None,
             outer_headers: Vec::new(),
             pos_chains: Vec::new(),
             pos_index: HashMap::new(),
@@ -685,6 +687,10 @@ struct AirCodegen<'a, 'b> {
     retier_test_count: Option<StackSlot>,
     /// Last runtime poll generation handled by this compiled activation.
     fiber_poll_epoch_slot: Option<StackSlot>,
+    /// The generation the re-tier exits have looked at, kept apart from the slot above because
+    /// the poll at any header advances that one: a bump another loop's poll handled first must
+    /// still send the header with the exit to look at its site.
+    retier_epoch_slot: Option<StackSlot>,
     /// Headers of loops that no other loop encloses: the only ones that count.
     /// An enclosed header's iterations are work its outer header already
     /// reports, and counting them would tax the tight inner loops.
@@ -1478,6 +1484,11 @@ impl AirCodegen<'_, '_> {
             .load(types::I64, MemFlagsData::new(), epoch_addr, 0);
         self.b.ins().stack_store(types::I64, initial, slot, 0);
         self.fiber_poll_epoch_slot = Some(slot);
+        let site_slot =
+            self.b
+                .create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, 8, 3));
+        self.b.ins().stack_store(types::I64, initial, site_slot, 0);
+        self.retier_epoch_slot = Some(site_slot);
         if self.ctx.loop_hot().is_some() {
             let cfg = air::v2::CfgInfo::build(self.f);
             let loops = air::v2::LoopForest::analyze(self.f, &cfg);
@@ -1515,11 +1526,22 @@ impl AirCodegen<'_, '_> {
             .b
             .ins()
             .load(types::I64, MemFlagsData::new(), epoch_addr, 0);
-        let due = self.b.ins().icmp(IntCC::NotEqual, current, handled);
+        let mut due = self.b.ins().icmp(IntCC::NotEqual, current, handled);
+        // A header with an exit is also due when the generation moved since it last looked at
+        // its site, whoever handled the poll.
+        let site_slot = retier.and(self.retier_epoch_slot);
+        if let Some(site_slot) = site_slot {
+            let looked = self.b.ins().stack_load(types::I64, types::I64, site_slot, 0);
+            let behind = self.b.ins().icmp(IntCC::NotEqual, current, looked);
+            due = self.b.ins().bor(due, behind);
+        }
         self.b.ins().brif(due, poll, &[], body, &[]);
 
         self.b.switch_to_block(poll);
         self.b.ins().stack_store(types::I64, current, slot, 0);
+        if let Some(site_slot) = site_slot {
+            self.b.ins().stack_store(types::I64, current, site_slot, 0);
+        }
         let sig_ref = self
             .b
             .import_signature(Signature::new(self.ctx.call_conv()));

@@ -12,6 +12,7 @@ fn main() {
         eprintln!("usage: hl_ops program.hl name");
         std::process::exit(2);
     };
+    ash_core::native_lib::init_std_library().expect("load the standard library natives");
     let bc = BytecodeDecoder::decode(std::path::Path::new(path)).expect("decode the .hl");
     let names = function_names(&bc.types);
     for f in &bc.functions {

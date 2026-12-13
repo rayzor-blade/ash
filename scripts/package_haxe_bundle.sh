@@ -1,14 +1,13 @@
 #!/usr/bin/env bash
-# Pack the Haxe compiler and the ash_tast plugin into dist/ash-haxe-<target>.tar.gz, the bundle
-# `ash run build.hxml` fetches. The compiler and the plugin are one pair: the plugin is native
-# code loaded into this exact binary.
+# Pack the Haxe compiler, which has the ash_tast exporter linked in, into
+# dist/ash-haxe-<target>.tar.gz, the bundle `ash run build.hxml` fetches.
 #
 # Usage: scripts/package_haxe_bundle.sh [--local] <target-name> <haxe-src> [out-dir]
 #   e.g. scripts/package_haxe_bundle.sh macos-aarch64 ~/Vibranium/haxe-src dist
 #
-# <haxe-src> is a Haxe 4.3.6 tree where `make plugin PLUGIN=ash_tast` has run, with
-# plugins/ash_tast linked to crates/ash_tast/ocaml/ash_tast. Bundle layout:
-#   haxe  std/  ash_tast/hx/AshTastNative.macro.hx  ash_tast/cmxs/<System>/plugin.cmxs
+# <haxe-src> is a Haxe 4.3.6 tree that scripts/build_haxe_bundle.sh has patched and built with
+# `make haxe`. Bundle layout:
+#   haxe  std/
 # plus lib/ on macOS, for the dylibs the compiler needs.
 #
 # Libraries the compiler needs that a stock machine lacks (Homebrew's pcre2 and mbedtls) go in
@@ -30,26 +29,19 @@ case "$(uname -s)" in
   *) echo "error: no bundle for $(uname -s)" >&2; exit 1 ;;
 esac
 
-PLUGIN="$SRC/plugins/ash_tast/cmxs/$SYSTEM/plugin.cmxs"
-MACRO="$HERE/crates/ash_tast/ocaml/ash_tast/hx/AshTastNative.macro.hx"
 test -x "$SRC/haxe" || { echo "error: $SRC/haxe is not built" >&2; exit 1; }
 test -d "$SRC/std" || { echo "error: $SRC/std is missing" >&2; exit 1; }
-test -f "$PLUGIN" || { echo "error: $PLUGIN is not built (make plugin PLUGIN=ash_tast)" >&2; exit 1; }
-# the plugin has to be at least as new as the compiler, or it was built for an older binary
-if [[ "$PLUGIN" -ot "$SRC/haxe" ]]; then
-  echo "error: $PLUGIN is older than $SRC/haxe; rebuild the plugin" >&2
-  exit 1
-fi
+# a compiler built without the patch has no exporter
+# (the help goes to a variable first: grep -q ending the pipe early fails it under pipefail)
+HELP="$("$SRC/haxe" --help 2>&1 || true)"
+grep -q -e "--ash-tast" <<<"$HELP" || { echo "error: $SRC/haxe has no --ash-tast flag; build it with scripts/build_haxe_bundle.sh" >&2; exit 1; }
 
 DIST="$OUT/ash-haxe-$TARGET"
 rm -rf "$DIST"
-mkdir -p "$DIST/ash_tast/hx" "$DIST/ash_tast/cmxs/$SYSTEM"
+mkdir -p "$DIST"
 cp "$SRC/haxe" "$DIST/haxe"
 chmod u+w "$DIST/haxe"
 cp -R "$SRC/std" "$DIST/std"
-cp "$MACRO" "$DIST/ash_tast/hx/"
-cp "$PLUGIN" "$DIST/ash_tast/cmxs/$SYSTEM/plugin.cmxs"
-chmod u+w "$DIST/ash_tast/cmxs/$SYSTEM/plugin.cmxs"
 
 if [[ "$LOCAL" == 0 ]]; then
   if [[ "$SYSTEM" == "Mac" ]]; then
@@ -87,7 +79,7 @@ if [[ "$LOCAL" == 0 ]]; then
   fi
 fi
 
-# the pair has to work: load the plugin into this compiler and write a TAST file
+# the bundle has to work: compile a program with the exporter and read what it wrote
 ABS="$(cd "$DIST" && pwd)"
 CHECK="$(mktemp -d)"
 trap 'rm -rf "$CHECK"' EXIT
@@ -95,11 +87,10 @@ printf 'class Main {\n\tstatic function main() {}\n}\n' > "$CHECK/Main.hx"
 printf -- '-main Main\n-hl out.hl\n' > "$CHECK/build.hxml"
 (
   cd "$CHECK"
-  HAXE_STD_PATH="$ABS/std" "$ABS/haxe" build.hxml -cp "$ABS/ash_tast/hx" -D retain-untyped-meta \
-    --macro "AshTastNative.exportFinal(\"$CHECK/out.tast\")" --no-output
+  HAXE_STD_PATH="$ABS/std" "$ABS/haxe" build.hxml --ash-tast "$CHECK/out.tast"
 )
 test -s "$CHECK/out.tast" || { echo "error: the bundle wrote no TAST file" >&2; exit 1; }
-echo "checked: the compiler loads the plugin and writes a TAST file"
+echo "checked: the compiler writes a TAST file"
 
 mkdir -p "$OUT"
 tar -czf "$OUT/ash-haxe-$TARGET.tar.gz" -C "$DIST" .

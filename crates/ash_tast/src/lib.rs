@@ -3,7 +3,7 @@
 //! The Haxe side (a macro) writes the file once. This crate defines its
 //! layout ([`format`]), reads and validates it in place ([`reader`]), builds
 //! files for tests and other producers ([`builder`]), and generates the Haxe
-//! writer and the OCaml plugin's from the same record descriptions ([`haxe`],
+//! writer and the OCaml exporter's from the same record descriptions ([`haxe`],
 //! [`ocaml`]), so the sides cannot drift apart.
 //!
 //! Every record is a run of little-endian words with no alignment

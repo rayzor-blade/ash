@@ -1,11 +1,11 @@
 name: haxe bundle
 
-# The Haxe compiler and the ash_tast plugin, packed once per release target for
-# `ash run build.hxml` (scripts/build_haxe_bundle.sh). The plugin is native code
-# loaded into the compiler it was built with, so the two ship as one bundle. The
-# release workflow calls this and publishes the bundles with the release; a change
-# to the plugin or to these scripts builds them here first, so a break shows up
-# before a release. There is no Intel macOS leg: Homebrew builds nothing for it, and
+# The Haxe compiler with the ash_tast exporter linked in, packed once per release
+# target for `ash run build.hxml` (scripts/build_haxe_bundle.sh). The exporter is
+# compiled into the compiler by a patch, so the bundle is the compiler and its
+# standard library. The release workflow calls this and publishes the bundles with
+# the release; a change to the exporter, the patch or these scripts builds them
+# here first, so a break shows up before a release. There is no Intel macOS leg: Homebrew builds nothing for it, and
 # setup-ocaml and neko compile from source there.
 
 on:

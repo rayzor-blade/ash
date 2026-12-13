@@ -1,4 +1,4 @@
-// What the compiler plugin writes beyond the program's code: declaration metadata, an
+// What the compiler's exporter writes beyond the program's code: declaration metadata, an
 // `__init__` block, optional arguments, a type parameter's constraint, runtime metadata,
 // defines and a resource.
 interface Shape {

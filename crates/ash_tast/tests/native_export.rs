@@ -1,5 +1,5 @@
-//! The OCaml plugin's export is the same program as the Haxe exporter's: every function
-//! has the same text, and the entry is the same function.
+//! The OCaml exporter in the compiler writes the same program as the Haxe exporter: every
+//! function has the same text, and the entry is the same function.
 //!
 //! Needs the Haxe compiler bundle (`ASH_HAXE_HOME`, an unpacked bundle from
 //! `scripts/package_haxe_bundle.sh`). Skipped without it.
@@ -24,23 +24,25 @@ fn native_haxe() -> Option<Compiler> {
     Compiler::from_env().unwrap_or_else(|e| panic!("ASH_HAXE_HOME: {e}"))
 }
 
-fn export(haxe: &Compiler, init: &str, out: &std::path::Path, extra: &[&str]) {
+fn export(haxe: &Compiler, init: &[&str], out: &std::path::Path, extra: &[&str]) {
     export_in("tests/export", haxe, init, out, extra)
 }
 
-/// Compiles `dir`'s `Main` with `--no-output` and the macro `init`, `OUT` standing for `out`.
-fn export_in(dir: &str, haxe: &Compiler, init: &str, out: &std::path::Path, extra: &[&str]) {
+/// Compiles `dir`'s `Main` with `--no-output` and the arguments `init`, `OUT` standing for `out`.
+fn export_in(dir: &str, haxe: &Compiler, init: &[&str], out: &std::path::Path, extra: &[&str]) {
     let root = root();
     let output = haxe
         .command()
         .arg("-cp")
         .arg(root.join("haxe"))
         .arg("-cp")
-        .arg(haxe.macro_path())
-        .arg("-cp")
         .arg(root.join(dir))
-        .arg("--macro")
-        .arg(init.replace("OUT", &out.display().to_string()))
+        .args(
+            init.iter()
+                .map(|a| a.replace("OUT", &out.display().to_string())),
+        )
+        // what `ash run` builds with: the native flags define it, so the Haxe exporter's run does too
+        .args(["-D", "retain-untyped-meta"])
         .args(extra)
         .args(["-main", "Main", "--hl", "unused.hl", "--no-output"])
         .output()
@@ -61,19 +63,24 @@ fn the_native_writer_exports_the_same_program() {
     };
     let dir = std::env::temp_dir();
     let id = std::process::id();
-    let (from_haxe, from_plugin) = (
+    let (from_haxe, from_native) = (
         dir.join(format!("ash_tast_native_{id}_haxe.tast")),
-        dir.join(format!("ash_tast_native_{id}_plugin.tast")),
+        dir.join(format!("ash_tast_native_{id}_native.tast")),
     );
-    export(&haxe, "ash.tast.Export.init(\"OUT\")", &from_haxe, &[]);
-    export(&haxe, "AshTastNative.export(\"OUT\")", &from_plugin, &[]);
+    export(
+        &haxe,
+        &["--macro", "ash.tast.Export.init(\"OUT\")"],
+        &from_haxe,
+        &[],
+    );
+    export(&haxe, &["--ash-tast-early", "OUT"], &from_native, &[]);
 
     let (a, b) = (
         std::fs::read(&from_haxe).unwrap(),
-        std::fs::read(&from_plugin).unwrap(),
+        std::fs::read(&from_native).unwrap(),
     );
     let _ = std::fs::remove_file(&from_haxe);
-    let _ = std::fs::remove_file(&from_plugin);
+    let _ = std::fs::remove_file(&from_native);
     let one = Stack::parse(&[&a]).expect("the Haxe export is valid");
     let two = Stack::parse(&[&b]).expect("the native export is valid");
 
@@ -103,8 +110,8 @@ fn the_native_writer_exports_the_same_program() {
     assert_eq!(entry(&one), entry(&two));
 }
 
-/// `exportFinal` writes the program after DCE and the type filters, which is what the HashLink
-/// generator receives: smaller than the `onGenerate` export, with field initializers already
+/// `--ash-tast` writes the program after DCE and the type filters, which is what the HashLink
+/// generator receives: smaller than the `--ash-tast-early` export, with field initializers already
 /// moved into constructors.
 #[test]
 fn the_final_export_is_the_program_after_dce() {
@@ -119,8 +126,8 @@ fn the_final_export_is_the_program_after_dce() {
         dir.join(format!("ash_tast_native_final_{id}_late.tast")),
     );
     let dce = ["-dce", "full"];
-    export(&haxe, "AshTastNative.export(\"OUT\")", &early, &dce);
-    export(&haxe, "AshTastNative.exportFinal(\"OUT\")", &late, &dce);
+    export(&haxe, &["--ash-tast-early", "OUT"], &early, &dce);
+    export(&haxe, &["--ash-tast", "OUT"], &late, &dce);
     let (a, b) = (
         std::fs::read(&early).unwrap(),
         std::fs::read(&late).unwrap(),
@@ -153,22 +160,27 @@ fn the_native_writer_records_the_same_positions() {
     };
     let dir = std::env::temp_dir();
     let id = std::process::id();
-    let (from_haxe, from_plugin) = (
+    let (from_haxe, from_native) = (
         dir.join(format!("ash_tast_native_pos_{id}_haxe.tast")),
-        dir.join(format!("ash_tast_native_pos_{id}_plugin.tast")),
+        dir.join(format!("ash_tast_native_pos_{id}_native.tast")),
     );
     let flags = ["-D", "ash_tast_positions"];
-    export(&haxe, "ash.tast.Export.init(\"OUT\")", &from_haxe, &flags);
-    export(&haxe, "AshTastNative.export(\"OUT\")", &from_plugin, &flags);
+    export(
+        &haxe,
+        &["--macro", "ash.tast.Export.init(\"OUT\")"],
+        &from_haxe,
+        &flags,
+    );
+    export(&haxe, &["--ash-tast-early", "OUT"], &from_native, &flags);
     let (a, b) = (
         std::fs::read(&from_haxe).unwrap(),
-        std::fs::read(&from_plugin).unwrap(),
+        std::fs::read(&from_native).unwrap(),
     );
     let _ = std::fs::remove_file(&from_haxe);
-    let _ = std::fs::remove_file(&from_plugin);
+    let _ = std::fs::remove_file(&from_native);
     let (one, two) = (Tast::parse(&a).unwrap(), Tast::parse(&b).unwrap());
 
-    // The plugin also writes what the Haxe exporter cannot reach (`__init__` blocks, metadata), so
+    // The native exporter also writes what the Haxe exporter cannot reach (`__init__` blocks, metadata), so
     // the comparison is over the program's own file.
     let own = |t: &Tast, pos: U32| {
         t.opt_string(t.positions()[pos.get() as usize].file)
@@ -225,11 +237,11 @@ fn show(t: &Tast, n: &NodeRec) -> String {
     }
 }
 
-/// What the plugin writes beyond the code: the order, `__init__` blocks, declaration and
+/// What the exporter writes beyond the code: the order, `__init__` blocks, declaration and
 /// expression metadata, field flags, optional arguments, constraints, runtime metadata, defines
 /// and resources.
 #[test]
-fn the_plugin_writes_what_the_lowering_reads() {
+fn the_exporter_writes_what_the_lowering_reads() {
     let Some(haxe) = native_haxe() else {
         eprintln!("skipped: set ASH_HAXE_HOME to a Haxe compiler bundle");
         return;
@@ -242,16 +254,9 @@ fn the_plugin_writes_what_the_lowering_reads() {
     export_in(
         "tests/native",
         &haxe,
-        "AshTastNative.exportFinal(\"OUT\")",
+        &["--ash-tast", "OUT"],
         &out,
-        &[
-            "-D",
-            "my_flag=value",
-            "-D",
-            "retain-untyped-meta",
-            "-resource",
-            &resource,
-        ],
+        &["-D", "my_flag=value", "-resource", &resource],
     );
     let bytes = std::fs::read(&out).unwrap();
     let _ = std::fs::remove_file(&out);

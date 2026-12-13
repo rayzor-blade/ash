@@ -1,9 +1,9 @@
 //! The Haxe compiler that comes with ash: `ash run build.hxml` and the tests that need a typed
 //! program both compile with it.
 //!
-//! The compiler is a bundle (`ash-haxe-<target>.tar.gz` on the release): a `haxe` binary, its
-//! `std/`, and the `ash_tast` plugin with the macro file that loads it. The plugin is native
-//! code loaded into the running compiler, so the binary and the plugin are one pair.
+//! The compiler is a bundle (`ash-haxe-<target>.tar.gz` on the release): a `haxe` binary and its
+//! `std/`. The binary has the `ash_tast` exporter linked in, behind the `--ash-tast` flag, so the
+//! bundle and the ash that reads what the exporter writes go together.
 
 use anyhow::{Context, Result, anyhow, bail};
 use sha2::{Digest, Sha256};
@@ -27,7 +27,7 @@ pub struct Compiler {
 }
 
 impl Compiler {
-    const FILES: [&'static str; 3] = ["haxe", "std", "ash_tast/hx/AshTastNative.macro.hx"];
+    const FILES: [&'static str; 2] = ["haxe", "std"];
 
     /// The bundle in `home`, if it has everything a build needs.
     pub fn at(home: &Path) -> Result<Compiler> {
@@ -79,11 +79,6 @@ impl Compiler {
         Compiler::at(&dir)
     }
 
-    /// The directory with the macro file that loads the plugin: a `-cp` of every build.
-    pub fn macro_path(&self) -> PathBuf {
-        self.home.join("ash_tast/hx")
-    }
-
     /// The compiler, ready to take arguments, with the standard library of the bundle.
     pub fn command(&self) -> Command {
         let mut command = Command::new(self.home.join("haxe"));
@@ -105,24 +100,39 @@ impl Compiler {
             .command()
             .current_dir(dir)
             .arg(name)
-            .arg("-cp")
-            .arg(self.macro_path())
-            // the typer drops `@:ash.*` metadata on expressions unless this is set
-            .args(["-D", "retain-untyped-meta"])
-            .arg("--macro")
-            .arg(format!("AshTastNative.exportFinal(\"{}\")", out.display()))
-            .arg("--no-output")
+            .arg("--ash-tast")
+            .arg(out)
             .status()
             .with_context(|| format!("could not run {}", self.home.join("haxe").display()))?;
         if !status.success() {
+            if !self.has_export_flag() {
+                bail!(
+                    "the Haxe compiler in {} has no --ash-tast flag: it is a bundle from an older \
+                     ash, and this ash needs its own (unset ASH_HAXE_HOME to fetch it)",
+                    self.home.display()
+                );
+            }
             bail!("the Haxe compiler failed: {status}");
         }
         Ok(())
     }
+
+    /// Whether the compiler lists `--ash-tast`, which a bundle from before the exporter was
+    /// linked into the compiler lacks. Asked only when a build fails.
+    fn has_export_flag(&self) -> bool {
+        self.command()
+            .arg("--help")
+            .output()
+            .map(|o| {
+                let text = [o.stdout, o.stderr].concat();
+                String::from_utf8_lossy(&text).contains("--ash-tast")
+            })
+            .unwrap_or(false)
+    }
 }
 
 /// `<cache>/ash/haxe/<ash version>/<target>`: bundles are tied to the ash that reads what their
-/// plugin writes.
+/// exporter writes.
 fn cache_dir(version: &str, base: Option<&Path>) -> Result<PathBuf> {
     let base = base.ok_or_else(|| anyhow!("there is no cache directory; set ASH_HAXE_HOME"))?;
     Ok(base.join("ash/haxe").join(version).join(target()?))
@@ -239,12 +249,73 @@ mod tests {
         std::fs::create_dir_all(dir.join("std")).unwrap();
         let e = Compiler::at(&dir).unwrap_err().to_string();
         assert!(e.contains("haxe"), "{e}");
-        assert!(e.contains("AshTastNative.macro.hx"), "{e}");
         assert!(!e.contains("std,"), "{e}");
-        std::fs::create_dir_all(dir.join("ash_tast/hx")).unwrap();
-        std::fs::write(dir.join("ash_tast/hx/AshTastNative.macro.hx"), "").unwrap();
         std::fs::write(dir.join("haxe"), "").unwrap();
         assert!(Compiler::at(&dir).is_ok());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A bundle whose `haxe` is the shell script `body`.
+    #[cfg(unix)]
+    fn fake_bundle(name: &str, body: &str) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("ash-hx-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("std")).unwrap();
+        let haxe = dir.join("haxe");
+        std::fs::write(&haxe, format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(&haxe, std::fs::Permissions::from_mode(0o755)).unwrap();
+        dir
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_build_runs_the_compiler_with_the_export_flag() {
+        let dir = fake_bundle("flag", "echo \"$@\" > \"$0.args\"");
+        let hxml = dir.join("build.hxml");
+        std::fs::write(&hxml, "-main Main\n-hl out.hl\n").unwrap();
+        Compiler::at(&dir)
+            .unwrap()
+            .export(&hxml, &dir.join("program"))
+            .unwrap();
+        let args = std::fs::read_to_string(dir.join("haxe.args")).unwrap();
+        assert_eq!(
+            args.trim(),
+            format!("build.hxml --ash-tast {}", dir.join("program").display())
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_bundle_without_the_flag_says_it_is_from_an_older_ash() {
+        let dir = fake_bundle("old", "echo \"unknown option\" >&2; exit 1");
+        let hxml = dir.join("build.hxml");
+        std::fs::write(&hxml, "").unwrap();
+        let e = Compiler::at(&dir)
+            .unwrap()
+            .export(&hxml, &dir.join("program"))
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("no --ash-tast flag"), "{e}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_compiler_with_the_flag_that_fails_reports_the_failure() {
+        let dir = fake_bundle(
+            "fails",
+            "case \"$1\" in --help) echo '  --ash-tast <file>';; *) exit 1;; esac",
+        );
+        let hxml = dir.join("build.hxml");
+        std::fs::write(&hxml, "").unwrap();
+        let e = Compiler::at(&dir)
+            .unwrap()
+            .export(&hxml, &dir.join("program"))
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("the Haxe compiler failed"), "{e}");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

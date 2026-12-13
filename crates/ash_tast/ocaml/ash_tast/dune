@@ -1,7 +1,0 @@
-(data_only_dirs cmxs hx)
-(include_subdirs unqualified)
-
-(library
-	(name ash_tast)
-	(libraries haxe unix)
-)

@@ -20,8 +20,8 @@ import ash.tast.Format;
 	This exporter works with a stock `haxe`. It cannot write what a back end reads
 	after the type filters (the program the HashLink generator receives), the
 	initialization order, `__init__` blocks, declaration metadata, defines or
-	resources; those sections stay empty. The compiler plugin in `ocaml/ash_tast`
-	writes them, and is the exporter the lowering reads.
+	resources; those sections stay empty. The exporter in `ocaml/ash_tast`,
+	linked into the compiler (`--ash-tast`), writes them, and is the one the lowering reads.
 	`-D ash_tast_positions` adds a source position to every node, and
 	`-D ash_tast_verbose` prints what was written and what could not be.
 
@@ -1296,7 +1296,7 @@ class Export {
 			Std.int(enums.length / 4), Std.int(enumCtors.length / 6), Std.int(anonFields.length / 3),
 			Std.int(locals.length / 3), Std.int(params.length / 2), Std.int(funcs.length / 6), nodeCount,
 			Std.int(keyRecs.length / 3), Std.int(keptRecs.length / 2), Std.int(parentRecs.length / 2),
-			// Order, Metas, Defines, Resources, ResourceData and Generics: only the compiler plugin writes them.
+			// Order, Metas, Defines, Resources, ResourceData and Generics: only the compiler's exporter writes them.
 			0, 0, 0, 0, 0, 0
 		];
 		var elems = [

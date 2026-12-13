@@ -20,10 +20,8 @@ pub fn haxe(compiler: &Compiler, fixture: &str, args: &[&str]) {
     let output = compiler
         .command()
         .arg("-cp")
-        .arg(compiler.macro_path())
-        .arg("-cp")
         .arg(tast_crate().join(fixture))
-        .args(["-D", "retain-untyped-meta", "-main", "Main"])
+        .args(["-main", "Main"])
         .args(args)
         .output()
         .expect("run haxe");
@@ -47,11 +45,10 @@ pub fn export(compiler: &Compiler, fixture: &str, tag: &str) -> Vec<u8> {
         compiler,
         fixture,
         &[
-            "--macro",
-            &format!("AshTastNative.exportFinal(\"{}\")", path.display()),
+            "--ash-tast",
+            &path.display().to_string(),
             "--hl",
             "unused.hl",
-            "--no-output",
         ],
     );
     let bytes = std::fs::read(&path).unwrap();

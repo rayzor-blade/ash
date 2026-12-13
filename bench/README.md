@@ -71,8 +71,7 @@ mixes the two.
   what the sample measures. A sample that did not fetch the compiler fails the
   row. The archive comes from disk, so the download time is not in it.
   On macOS most of the cold `COMPILE` excess is the first run of the new `haxe`
-  binary and of the plugin. Those runs wait on the operating system and use no
-  CPU. `LOCATE` is mostly the unpack of about 2,600 small files.
+  binary. That run waits on the operating system and uses no CPU. `LOCATE` is mostly the unpack of about 2,600 small files.
 
 The runner does not control the operating system's file cache, because dropping
 it needs root. A cold sample is cold for ash's own cache only. The `.hl` modes

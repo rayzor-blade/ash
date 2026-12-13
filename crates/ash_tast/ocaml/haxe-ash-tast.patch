@@ -1,0 +1,19 @@
+--- a/src/compiler/args.ml	2026-12-13 18:40:38
++++ b/src/compiler/args.ml	2026-12-13 18:49:01
+@@ -258,6 +258,16 @@
+ 			actx.json_out <- Some file
+ 		),"<file>","generate JSON types description");
+ 		("Optimization",["--no-output"],[], Arg.Unit (fun() -> actx.no_output <- true),"","compiles but does not generate any file");
++		("Services",["--ash-tast"],[], Arg.String (fun file ->
++			Common.define com Define.RetainUntypedMeta;
++			actx.no_output <- true;
++			com.callbacks#add_after_filters (fun () -> Tast_export.run com file)
++		),"<file>","write the typed program, as the HashLink generator receives it, for ash");
++		("Services",["--ash-tast-early"],[], Arg.String (fun file ->
++			Common.define com Define.RetainUntypedMeta;
++			actx.no_output <- true;
++			com.callbacks#add_before_save (fun () -> Tast_export.run com file)
++		),"<file>","write the typed program before the HashLink filters ran, which tests compare with the Haxe exporter");
+ 		("Debug",["--times"],[], Arg.Unit (fun() -> Timer.measure_times := true),"","measure compilation times");
+ 		("Optimization",["--no-inline"],[],Arg.Unit (fun () ->
+ 			add_deprecation "--no-inline has been deprecated, use -D no-inline instead";

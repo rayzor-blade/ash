@@ -113,11 +113,10 @@ fn benchmark_programs_run_from_air_alone_and_print_what_genhls_file_prints() {
             &sources,
             class,
             &[
-                "--macro",
-                &format!("AshTastNative.exportFinal(\"{}\")", tast.display()),
+                "--ash-tast",
+                &tast.display().to_string(),
                 "--hl",
                 "unused.hl",
-                "--no-output",
             ],
         );
         for mode in *modes {

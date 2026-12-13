@@ -318,7 +318,7 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-  # The Haxe compiler and the ash_tast plugin, for the lane that builds each
+  # The Haxe compiler with the ash_tast exporter, for the lane that builds each
   # benchmark from its Haxe source and runs it on nAIR. It builds beside
   # `build`, so it adds no wall time, and the legs below take what it
   # produces if it succeeds and publish without that lane if it does not.

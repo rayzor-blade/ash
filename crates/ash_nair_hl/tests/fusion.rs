@@ -60,11 +60,10 @@ fn a_tree_built_and_consumed_at_once_is_fused_in_a_program_that_is_air() {
         &sources,
         "BenchBinaryTrees",
         &[
-            "--macro",
-            &format!("AshTastNative.exportFinal(\"{}\")", tast.display()),
+            "--ash-tast",
+            &tast.display().to_string(),
             "--hl",
             "unused.hl",
-            "--no-output",
         ],
     );
     for engine in ["--compiled", "--llvm"] {

@@ -1,4 +1,4 @@
-//! Generates the OCaml side of the format, for the compiler plugin.
+//! Generates the OCaml side of the format, for the exporter in the compiler.
 //!
 //! The output is an OCaml module of constants and one writer per record, built
 //! from the same [`RecordDesc`]s the Rust structs are, as [`crate::haxe`] does for

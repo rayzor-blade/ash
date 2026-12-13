@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the Haxe compiler and the ash_tast plugin from source and pack them into
+# Build the Haxe compiler, with the ash_tast exporter linked into it, from source and pack it into
 # <out-dir>/ash-haxe-<target>.tar.gz, the bundle `ash run build.hxml` fetches.
 #
 # Usage: scripts/build_haxe_bundle.sh <target-name> [out-dir]
@@ -12,8 +12,8 @@
 # Homebrew no longer ships.
 #
 # HAXE_SRC names a Haxe tree to build in. Without it the pinned release is cloned into
-# $TMPDIR. The compiler is pinned because the plugin is native code that reads its internals:
-# a new Haxe means a new plugin and a new bundle.
+# $TMPDIR. The compiler is pinned because the exporter reads its internals: a new Haxe means a
+# new patch and a new bundle.
 set -euo pipefail
 
 HAXE_TAG=4.3.6
@@ -85,7 +85,7 @@ if [[ -z "${HAXE_SRC:-}" ]]; then
 fi
 HAVE="$(git -C "$HAXE_SRC" rev-parse HEAD)"
 if [[ "$HAVE" != "$HAXE_SHA" ]]; then
-  echo "error: $HAXE_SRC is at $HAVE; the plugin is for Haxe $HAXE_TAG ($HAXE_SHA)" >&2
+  echo "error: $HAXE_SRC is at $HAVE; the exporter is for Haxe $HAXE_TAG ($HAXE_SHA)" >&2
   exit 1
 fi
 
@@ -107,14 +107,20 @@ elif [[ "$(uname -s)" == "Darwin" ]]; then
   export CPATH="$BREW/opt/mbedtls@2/include:$BREW/include${CPATH:+:$CPATH}"
 fi
 
-# the plugin is built inside the Haxe tree, where its dune file finds the compiler's libraries
-mkdir -p "$HAXE_SRC/plugins"
-ln -sfn "$HERE/crates/ash_tast/ocaml/ash_tast" "$HAXE_SRC/plugins/ash_tast"
+# The exporter is part of the compiler: its two sources go into the tree, and the patch adds the
+# --ash-tast flags that call it. A tree that already has the patch is left as it is.
+OCAML_DIR="$HERE/crates/ash_tast/ocaml"
+rm -rf "$HAXE_SRC/src/ash_tast"
+mkdir -p "$HAXE_SRC/src/ash_tast"
+cp "$OCAML_DIR/ash_tast/ml/tast_export.ml" "$OCAML_DIR/ash_tast/ml/tast_format.ml" "$HAXE_SRC/src/ash_tast/"
+if ! ( cd "$HAXE_SRC" && patch -p1 -R --dry-run -s -f < "$OCAML_DIR/haxe-ash-tast.patch" >/dev/null 2>&1 ); then
+  ( cd "$HAXE_SRC" && patch -p1 -s < "$OCAML_DIR/haxe-ash-tast.patch" )
+fi
 
 FLAGS=()
 # on Linux, pcre2 and mbedtls go into the binary, so the bundle needs only glibc
 if [[ "$(uname -s)" == "Linux" ]]; then FLAGS+=(STATICLINK=1); fi
 # ${FLAGS[@]+...}: an empty array is an unbound variable to the bash 3.2 macOS ships
-( cd "$HAXE_SRC" && make -s -j"$JOBS" ${FLAGS[@]+"${FLAGS[@]}"} plugin PLUGIN=ash_tast )
+( cd "$HAXE_SRC" && make -s -j"$JOBS" ${FLAGS[@]+"${FLAGS[@]}"} haxe )
 
 "$HERE/scripts/package_haxe_bundle.sh" "$TARGET" "$HAXE_SRC" "$OUT"

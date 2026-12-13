@@ -20,6 +20,10 @@ pub fn target() -> Result<&'static str> {
     })
 }
 
+/// How much the compiler's major collector may let garbage grow before it works (OCaml's
+/// `space_overhead`, in percent).
+const GC_SETTINGS: &str = "o=400";
+
 /// A compiler bundle on disk.
 #[derive(Debug)]
 pub struct Compiler {
@@ -80,9 +84,15 @@ impl Compiler {
     }
 
     /// The compiler, ready to take arguments, with the standard library of the bundle.
+    ///
+    /// A run is short and allocates a lot, so the compiler's major collector is told to do less
+    /// work. An `OCAMLRUNPARAM` in the environment of the caller wins.
     pub fn command(&self) -> Command {
         let mut command = Command::new(self.home.join("haxe"));
         command.env("HAXE_STD_PATH", self.home.join("std"));
+        if std::env::var_os("OCAMLRUNPARAM").is_none() {
+            command.env("OCAMLRUNPARAM", GC_SETTINGS);
+        }
         command
     }
 
@@ -317,6 +327,22 @@ mod tests {
             .to_string();
         assert!(e.contains("the Haxe compiler failed"), "{e}");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_compiler_runs_with_a_lighter_major_collector() {
+        if std::env::var_os("OCAMLRUNPARAM").is_some() {
+            return; // the caller's setting wins
+        }
+        let compiler = Compiler {
+            home: PathBuf::from("/nowhere"),
+        };
+        let command = compiler.command();
+        let value = command
+            .get_envs()
+            .find(|(k, _)| *k == "OCAMLRUNPARAM")
+            .and_then(|(_, v)| v);
+        assert_eq!(value, Some(std::ffi::OsStr::new(GC_SETTINGS)));
     }
 
     #[test]

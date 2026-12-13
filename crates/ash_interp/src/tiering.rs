@@ -10,6 +10,7 @@
 
 mod handoff;
 pub(crate) use handoff::pay_owed_promote;
+mod retier_order;
 
 #[cfg(feature = "llvm")]
 use crate::interpreter::retier_abandoned;
@@ -2436,7 +2437,32 @@ fn publish_retier_entries(
 ) -> usize {
     let program = ctx.bytecode();
     let mut published = 0;
-    for site in ash_core::cranelift::retier_targets(findex, &*program as *const _ as usize) {
+    let targets = ash_core::cranelift::retier_targets(findex, &*program as *const _ as usize);
+    let pcs: Vec<usize> = targets.iter().map(|s| s.layout.pc).collect();
+    let staged: std::collections::HashSet<usize> = {
+        let map = ctx
+            .osr_image_regs
+            .lock()
+            .expect("osr_image_regs mutex poisoned");
+        pcs.iter()
+            .copied()
+            .filter(|&pc| map.contains_key(&(findex, pc as u64)))
+            .collect()
+    };
+    let hot: Vec<usize> = ctx
+        .hot_loop_pcs
+        .lock()
+        .expect("hot_loop_pcs mutex poisoned")
+        .get(&findex)
+        .cloned()
+        .unwrap_or_default();
+    let order = retier_order::build_order(&pcs, |pc| staged.contains(&pc), &hot);
+    if osr_logging() {
+        let built: Vec<usize> = order.iter().map(|&i| pcs[i]).collect();
+        eprintln!("[retier] building exits for findex={findex} at pcs {built:?}");
+    }
+    for i in order {
+        let site = &targets[i];
         if site.target() != 0 {
             continue;
         }

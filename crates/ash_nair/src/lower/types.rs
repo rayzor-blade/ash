@@ -73,7 +73,7 @@ impl<'m, 'a> FnLower<'m, 'a> {
     }
 
     /// `Std.downcast(value, Class)`, which the typed program has as a call of a field it does not
-    /// name: genhl's `type_safe_cast` of the value against the class, then the value as an
+    /// name: genhl's `hl.BaseType.check` of the value against the class, then the value as an
     /// instance of that class when it is one, and null when it is not. `None` when the callee
     /// is anything else.
     pub(super) fn std_downcast(
@@ -102,20 +102,7 @@ impl<'m, 'a> FnLower<'m, 'a> {
         let dynamic = self.ty_of(HlType::Dyn);
         let value = self.coerce(value, dynamic)?;
         let class = self.type_value_of(module_kind::CLASS, target.a.get())?;
-        let base = self
-            .m
-            .types
-            .class_id("hl.BaseType")
-            .ok_or("the program has no hl.BaseType")?;
-        let base = self.m.types.class_type(base, &[], false, None)?;
-        let boolean = self.ty_of(HlType::Bool);
-        let fun = self.std_native("type_safe_cast", &[base, dynamic], boolean);
-        let holds = self.value(boolean);
-        self.emit(Instr::Call {
-            dst: holds,
-            fun,
-            args: vec![class, value],
-        });
+        let holds = self.call_known_method(class, "hl.BaseType", "check", &[value])?;
         let out = self.temp(want);
         let (yes, no, join) = (self.new_block(), self.new_block(), self.new_block());
         self.terminate(Terminator::CondJump {

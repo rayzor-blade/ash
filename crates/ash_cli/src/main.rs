@@ -1763,6 +1763,16 @@ fn run() -> Result<()> {
                     stats.cranelift_promotions,
                     stats.llvm_promotions
                 );
+                if let Some(summary) = interpreter.call_summary() {
+                    let names = |f: usize| {
+                        ash_core::profile::static_name(f as u32)
+                            .unwrap_or("?")
+                            .to_owned()
+                    };
+                    for line in summary.render(names, std::env::var_os("ASH_TIER_LOG").is_some()) {
+                        eprintln!("{line}");
+                    }
+                }
                 if cli.jit_log {
                     if let Some(report) = ash_interp::interpreter::decline_report() {
                         eprint!("{report}");

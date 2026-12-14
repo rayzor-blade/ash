@@ -8,6 +8,9 @@
 
 #![allow(dead_code)]
 
+mod call_ledger;
+pub(crate) use call_ledger::CallLedger;
+pub use call_ledger::{CallRow, CallSummary};
 mod handoff;
 pub(crate) use handoff::pay_owed_promote;
 mod retier_order;
@@ -1019,6 +1022,8 @@ pub(crate) struct TieredRuntime {
     /// promote consults to tell a function called once from one called in
     /// a loop, which the bead's count (ticks included) cannot.
     pub(crate) calls: Vec<u32>,
+    /// `calls` as of each function's first compiled dispatch.
+    pub(crate) ledger: CallLedger,
     pub(crate) shared_ctx: Arc<TieredSharedCtx>,
     /// Interp-side counters; broker-side counters live in `shared_ctx`.
     pub(crate) stats: TieredStats,

@@ -427,7 +427,8 @@ use instrument::CompileBlocking;
 use crate::tiering::env_flag;
 use crate::tiering::*;
 pub use crate::tiering::{
-    TierMode, TierPreset, TieredConfig, TieredStats, decline_report, install_call_counts,
+    CallRow, CallSummary, TierMode, TierPreset, TieredConfig, TieredStats, decline_report,
+    install_call_counts,
 };
 
 struct HlpName<'a>(&'a str);
@@ -1430,6 +1431,7 @@ impl HLInterpreter {
             entries: Vec::new(),
             sigs: Vec::new(),
             calls: Vec::new(),
+            ledger: CallLedger::default(),
             shared_ctx,
             stats: TieredStats::default(),
             late_entries: None,
@@ -1487,6 +1489,13 @@ impl HLInterpreter {
     /// compile for a result nothing can call.
     pub fn quiesce_promotions(&self) {
         retier_abandon();
+    }
+
+    /// How each function's calls split around the arrival of its compiled code, from what
+    /// the interpreter dispatched. `None` when the run has no tiered runtime.
+    pub fn call_summary(&self) -> Option<CallSummary> {
+        let t = self.tiered_runtime.as_ref()?;
+        Some(t.ledger.summary(&t.calls, t.config.jit_threshold))
     }
 
     pub fn tiered_stats(&self) -> Option<TieredStats> {
@@ -4917,7 +4926,8 @@ impl HLInterpreter {
             }
         }
         // Freshly installed (or newly swapped-in) code.
-        //
+        let seen = tiered.calls[findex];
+        tiered.ledger.note_code(findex, seen);
         // Attach any OSR entries the promote staged. The re-swap with the
         // SAME code pointer is beadie's install path for a table: it bumps
         // the generation, which is what activates the entries — a table

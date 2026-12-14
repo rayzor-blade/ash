@@ -1303,6 +1303,8 @@ pub fn hot_reload() -> bool {
     HOT_RELOAD.load(std::sync::atomic::Ordering::Acquire)
 }
 
+mod inline_budget;
+
 type CacheKey = (usize, u64, i32, AirConfigKey);
 
 static OPTIMIZED: OnceLock<Mutex<crate::air_cache::BodyCache<CacheKey, Optimized>>> = OnceLock::new();
@@ -1357,6 +1359,7 @@ pub fn optimized_with_config(
     let mut opts = PassOptions::default();
     opts.fma = cfg.fma;
     opts.time_passes = time_passes();
+    inline_budget::apply(&mut opts);
     // The bisect switch for a wrong answer out of a loop: the vectorizer is
     // the one O3 pass that rewrites arithmetic, so "same result with
     // ASH_AIR_NO_WIDEN=1" separates it from the inliner and SROA.

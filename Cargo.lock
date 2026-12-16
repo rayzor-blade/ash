@@ -460,9 +460,9 @@ checksum = "72b3254f16251a8381aa12e40e3c4d2f0199f8c6508fbecb9d91f575e0fbb8c6"
 
 [[package]]
 name = "beadie"
-version = "0.4.0"
+version = "0.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "491642727ad8a2b8a971a8bd686963a3d94a052f0c746ffc32962038b0a46320"
+checksum = "1b69830d98db8e7d97a1ee0d9a8845349530a6f4e0a2298582237b972bd29f25"
 dependencies = [
  "beadie-backend",
  "beadie-core",
@@ -471,9 +471,9 @@ dependencies = [
 
 [[package]]
 name = "beadie-backend"
-version = "0.4.0"
+version = "0.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "03458e7d6cbce507df483635b4a0867a7c5502035cda77b410d898faf1bf4ba4"
+checksum = "571d9334aa5c0735c645509fc976df2f4048c2ffb7d7817c0787a65bf89cfb5e"
 dependencies = [
  "beadie-core",
  "crossbeam-channel",
@@ -482,20 +482,19 @@ dependencies = [
 
 [[package]]
 name = "beadie-core"
-version = "0.4.0"
+version = "0.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "767cce434a85a0a82a622746cace3237c2c24c2b19045099cb46c873ccc412ec"
+checksum = "b245cd97af3434ecef63e779103f21f825488741b1e30c57e742dd65143d5370"
 dependencies = [
- "crossbeam-channel",
  "crossbeam-epoch",
  "log",
 ]
 
 [[package]]
 name = "beadie-cranelift"
-version = "0.4.0"
+version = "0.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ccec180f5720c600d03b428bb30480a18c4ff2cb3b76fad6d8f92b12e3fb99c7"
+checksum = "918fe14f5353b8dfc3f9307eff4d89da20ca3d1a75b3e3bb25d6a7c448ea104f"
 dependencies = [
  "anyhow",
  "beadie-backend",

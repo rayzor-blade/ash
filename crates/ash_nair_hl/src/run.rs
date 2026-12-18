@@ -22,9 +22,16 @@ pub fn compile(tast_bytes: &[u8], entry: &str) -> crate::Result<Program> {
 
 /// [`compile`], with the facts the typed program adds kept or left off the functions.
 pub fn compile_with(tast_bytes: &[u8], entry: &str, facts: bool) -> crate::Result<Program> {
-    let tast = Tast::parse(tast_bytes).map_err(|e| format!("not a TAST file: {e}"))?;
+    use ash_core::profile::scope;
+    let tast = {
+        let _p = scope("parse the typed program");
+        Tast::parse(tast_bytes).map_err(|e| format!("not a TAST file: {e}"))?
+    };
     let (class, method) = entry.rsplit_once('.').ok_or("the entry is Class.method")?;
-    let mut module = Module::new(tast);
+    let mut module = {
+        let _p = scope("type table");
+        Module::new(tast)
+    };
     let c = module
         .types
         .class_id(class)
@@ -38,18 +45,27 @@ pub fn compile_with(tast_bytes: &[u8], entry: &str, facts: bool) -> crate::Resul
                 && fr.func.get() != NONE
         })
         .ok_or_else(|| format!("no static function {entry}"))?;
-    let init = module
-        .lower_init_with_types(Some(field))
-        .map_err(|e| format!("the start-up: {e}"))?;
-    let mut lowered = module
-        .lower_all(&[field])
-        .map_err(|e| format!("lowering: {e}"))?;
+    let init = {
+        let _p = scope("lower the start-up");
+        module
+            .lower_init_with_types(Some(field))
+            .map_err(|e| format!("the start-up: {e}"))?
+    };
+    let mut lowered = {
+        let _p = scope("lower the functions");
+        module
+            .lower_all(&[field])
+            .map_err(|e| format!("lowering: {e}"))?
+    };
     let start = init.findex;
     lowered.push(init);
     // the method tables name methods the program never calls: they are stubs
-    let stubs = module
-        .stubs_for_layouts(&lowered)
-        .map_err(|e| format!("the method tables: {e}"))?;
+    let stubs = {
+        let _p = scope("method table stubs");
+        module
+            .stubs_for_layouts(&lowered)
+            .map_err(|e| format!("the method tables: {e}"))?
+    };
     lowered.extend(stubs);
     // `NAIR_RUN_DUMP=<findex>` prints that function as lowered; `all` lists every one
     if let Ok(which) = std::env::var("NAIR_RUN_DUMP") {
@@ -81,6 +97,7 @@ pub fn compile_with(tast_bytes: &[u8], entry: &str, facts: bool) -> crate::Resul
             }
         }
     }
+    let _p = scope("build the program");
     crate::program_with(&module, lowered, start, facts)
 }
 

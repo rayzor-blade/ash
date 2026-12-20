@@ -262,11 +262,13 @@ jobs:
             target: linux-aarch64
           - os: macos-15
             target: macos-aarch64
-          # macos-13 is retired: its jobs queue forever rather than failing,
-          # which used to hold the whole release. macos-15-intel is the
-          # current Intel image.
-          - os: macos-15-intel
-            target: macos-x86_64
+          # No Intel macOS tarball: Homebrew has no bottles for Intel macOS, so
+          # the LLVM 21 install compiles from source and outlasts the job's
+          # timeout, which cancels the whole release. Restore this leg when
+          # LLVM 21 can be installed there another way. The current Intel
+          # image is macos-15-intel.
+          #   os: macos-15-intel
+          #   target: macos-x86_64
           # The -dev tarballs register every LLVM backend, for `--target`
           # triples outside the supported set (MIPS, LoongArch, SPARC, ...).
           # Objects only, like the rest of the cross-target set: nothing

@@ -25,9 +25,12 @@ os="$(uname -s)"
 arch="$(uname -m)"
 case "$os/$arch" in
   Darwin/arm64)  target="macos-aarch64" ;;
-  Darwin/x86_64) target="macos-x86_64" ;;
   Linux/x86_64)  target="linux-x86_64" ;;
   Linux/aarch64) target="linux-aarch64" ;;
+  Darwin/x86_64)
+    echo "error: ash has no prebuilt binary for an Intel Mac; build it from source (CONTRIBUTING.md)" >&2
+    exit 1
+    ;;
   *) echo "error: unsupported platform $os/$arch (ash requires a 64-bit target)" >&2; exit 1 ;;
 esac
 

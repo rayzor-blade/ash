@@ -149,9 +149,9 @@ jobs:
 
   # What `ash --build --target <the other macOS triple>` links against: the
   # runtime for each macOS architecture, so the arm64 tarball can build for
-  # Intel and the Intel one for arm64 with no `--runtime`. Both are built on
-  # the arm64 runner; the Intel one is a cross build. A failed build leaves
-  # them out of the tarballs rather than stopping the release.
+  # Intel with no `--runtime`. Both are built on the arm64 runner; the Intel
+  # one is a cross build. A failed build leaves them out of the tarballs
+  # rather than stopping the release.
   desktop-assets:
     name: build (macOS runtimes)
     runs-on: macos-15
@@ -262,13 +262,9 @@ jobs:
             target: linux-aarch64
           - os: macos-15
             target: macos-aarch64
-          # No Intel macOS tarball: Homebrew has no bottles for Intel macOS, so
-          # the LLVM 21 install compiles from source and outlasts the job's
-          # timeout, which cancels the whole release. Restore this leg when
-          # LLVM 21 can be installed there another way. The current Intel
-          # image is macos-15-intel.
-          #   os: macos-15-intel
-          #   target: macos-x86_64
+          # There is no Intel macOS leg: Homebrew has no bottles for Intel
+          # macOS, so the LLVM 21 install builds from source and outlasts the
+          # timeout. The Haxelib manifests list no macos-x86_64 HDLL either.
           # The -dev tarballs register every LLVM backend, for `--target`
           # triples outside the supported set (MIPS, LoongArch, SPARC, ...).
           # Objects only, like the rest of the cross-target set: nothing

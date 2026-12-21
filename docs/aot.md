@@ -450,16 +450,16 @@ beside the executable.
 ## Cross-building between macOS architectures
 
 A Mac links for either macOS architecture with Apple's linker. The macOS
-tarballs carry the runtime for the other architecture beside the binary, so
+tarball carries the runtime for the other architecture beside the binary, so
 this needs no other flag:
 
 ```sh
 ash --build app --target x86_64-apple-darwin app.hl
 ```
 
-The tarball for an arm64 Mac holds `x86_64-apple-darwin/libash_std.a`, and the
-tarball for an Intel Mac holds `aarch64-apple-darwin/libash_std.a`. A source
-build has neither. Build the runtime with
+The tarball for an arm64 Mac holds `x86_64-apple-darwin/libash_std.a`. There is
+no release tarball for an Intel Mac. A source build has neither runtime. Build
+the runtime with
 `cargo build --release -p ash_std --target x86_64-apple-darwin`, and put it
 there or name it with `--runtime`. Pass `--native-lib` archives built for the
 same architecture as the program.

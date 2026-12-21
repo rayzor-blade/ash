@@ -11,10 +11,6 @@
 		"releaseAsset": "ash_future-macos-aarch64.hdll",
 		"packagePath": "native/macos-aarch64/ash_future.hdll"
 	},
-	"macos-x86_64": {
-		"releaseAsset": "ash_future-macos-x86_64.hdll",
-		"packagePath": "native/macos-x86_64/ash_future.hdll"
-	},
 	"windows-x86_64": {
 		"releaseAsset": "ash_future-windows-x86_64.hdll",
 		"packagePath": "native/windows-x86_64/ash_future.hdll",

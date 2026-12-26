@@ -246,6 +246,12 @@ pub mod hl_hb {
 
 const _MLIMIT: i32 = 128;
 
+thread_local! {
+    /// Map, key pointer and slot of this thread's last `hlp_hbget` hit. `hlp_hbset` of the same
+    /// map and key pointer reuses the slot after comparing the slot's stored key by content.
+    static LAST_HIT: std::cell::Cell<[usize; 3]> = const { std::cell::Cell::new([0; 3]) };
+}
+
 pub trait HbMapExt {
     fn m_index(&self, ckey: u32) -> i32;
     fn m_next(&self, ckey: u32) -> i32;
@@ -319,6 +325,23 @@ pub unsafe extern "C" fn hlp_hbset(
                 "[hbset] map={:#x} key={k:?} val={:#x}",
                 m as usize, value as usize
             );
+        }
+
+        // A slot with a stored key is linked: removal erases the key and a remap zeroes every slot.
+        if !key.is_null() {
+            let [last_map, last_key, last_slot] = LAST_HIT.get();
+            if last_map == m as usize
+                && last_key == key as usize
+                && !(*m).values.is_null()
+                && last_slot < (*m).maxentries as usize
+            {
+                let slot = (*m).values.add(last_slot);
+                if !(*slot).key.is_null() && crate::ucs2::ucmp((*slot).key, key) == 0 {
+                    (*slot).value = value;
+                    crate::gc::write_barrier(slot as usize);
+                    return;
+                }
+            }
         }
 
         let mut c;
@@ -497,6 +520,7 @@ pub unsafe extern "C" fn hlp_hbget(
         let mut c = m.m_index(ckey);
         while c >= 0 {
             if m.match_entry(c as usize, hash, key) {
+                LAST_HIT.set([m as usize, key as usize, c as usize]);
                 return (*(*m).values.add(c as usize)).value;
             }
             c = m.m_next(c as u32);
@@ -1224,10 +1248,10 @@ mod hi64_tests {
     /// ours to predict. Unregistering from `Drop` is the part that matters on
     /// the failure path -- a panicking assertion must not leave a phantom
     /// mutator behind for the next `stop_mutator_world` to wait on.
-    struct Mutator;
+    pub(super) struct Mutator;
 
     impl Mutator {
-        fn enter() -> Mutator {
+        pub(super) fn enter() -> Mutator {
             // Must precede registration: a registered thread allocates through
             // the TLAB, whose refill takes `gc_locked()` and expects the
             // singleton to already exist.
@@ -1614,3 +1638,6 @@ mod hi64_tests {
         assert!(table.iter().all(|p| !p.is_null()));
     }
 }
+
+#[cfg(test)]
+mod hb_tests;

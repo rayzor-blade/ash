@@ -293,6 +293,25 @@ impl<'m, 'a> FnLower<'m, 'a> {
         Ok(Some(new))
     }
 
+    /// `a[i]++` and the other three forms: the element is read, stepped and written back. The
+    /// value is the old element for a postfix operator, the new one for a prefix operator.
+    pub(super) fn step_element(
+        &mut self,
+        target: &NodeRec,
+        up: bool,
+        postfix: bool,
+    ) -> Result<Option<ValueId>> {
+        let elem = self.node_ty(target)?;
+        let elems = self.elements(elem)?;
+        let Some((arr, idx)) = self.array_operands(target)? else {
+            return Ok(None);
+        };
+        let old = self.array_read(arr, idx, elem, elems)?;
+        let new = self.stepped(old, up)?;
+        self.array_write(arr, idx, new, elems)?;
+        Ok(Some(if postfix { old } else { new }))
+    }
+
     /// `[a, b, c]`: the elements are written into a buffer, or a native array of Dynamic, which
     /// the std's `alloc` functions wrap in the array class.
     pub(super) fn array_literal(&mut self, n: &NodeRec) -> Result<Option<ValueId>> {

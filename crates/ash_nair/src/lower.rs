@@ -36,6 +36,7 @@ mod statics;
 mod strings;
 mod trycatch;
 mod types;
+mod wrappers;
 
 pub use self::module::{Constant, Lowered, Module, Native};
 
@@ -693,6 +694,16 @@ impl<'m, 'a> FnLower<'m, 'a> {
                 CastKind::ToVirtual
             }
             (HlType::Dyn | HlType::DynObj, HlType::Virtual(_)) => CastKind::ToVirtual,
+            // one array implementation is checked at run time to be another
+            (HlType::Obj(_), HlType::Obj(_))
+                if self.m.types.is_array_impl(from) && self.m.types.is_array_impl(to) =>
+            {
+                CastKind::SafeCast
+            }
+            // a closure at another function type of as many parameters is bound to a wrapper
+            (HlType::Fun(a, _), HlType::Fun(b, _)) if a.len() == b.len() => {
+                return self.convert_function(v, to);
+            }
             // a Dynamic is checked, and unboxed when it holds a number, at run time
             (HlType::Dyn, _) => CastKind::SafeCast,
             // a nullable number is its Dynamic: boxed in, checked out
@@ -705,7 +716,14 @@ impl<'m, 'a> FnLower<'m, 'a> {
             }
             // what the program says a call returns, where no rule above knows the pair
             _ if force => CastKind::SafeCast,
-            (a, b) => return Err(format!("no conversion from {a:?} to {b:?} yet")),
+            _ => {
+                let table = &self.m.types.table;
+                return Err(format!(
+                    "no conversion from {} to {} yet",
+                    table.describe(from),
+                    table.describe(to)
+                ));
+            }
         };
         let dst = self.value(to);
         self.emit(Instr::Cast { kind, dst, src: v });
@@ -1129,9 +1147,13 @@ impl<'m, 'a> FnLower<'m, 'a> {
                 if t.kind == node_kind::FIELD {
                     return self.step_field(&t, op == "OpIncrement", postfix);
                 }
+                if t.kind == node_kind::ARRAY {
+                    return self.step_element(&t, op == "OpIncrement", postfix);
+                }
                 if t.kind != node_kind::LOCAL {
                     return Err(
-                        "++ and -- on anything but a local or a field are not lowered yet".into(),
+                        "++ and -- on anything but a local, a field or an element are not lowered yet"
+                            .into(),
                     );
                 }
                 let local = t.a.get();

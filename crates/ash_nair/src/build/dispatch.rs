@@ -221,6 +221,14 @@ impl<'a> TypeBuilder<'a> {
         }
     }
 
+    /// Whether `t` is one of the classes an `Array` is implemented by.
+    pub fn is_array_impl(&self, t: TypeIx) -> bool {
+        match &self.table.types[t] {
+            HlType::Obj(o) => super::ARRAY_IMPLS.contains(&self.table.objs[*o].name.as_str()),
+            _ => false,
+        }
+    }
+
     /// Whether an object of type `sub` can stand where one of type `sup` is expected.
     pub fn is_subclass_type(&self, sub: TypeIx, sup: TypeIx) -> bool {
         let mut at = Some(sub);

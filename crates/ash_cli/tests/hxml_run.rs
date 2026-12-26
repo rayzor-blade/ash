@@ -109,6 +109,39 @@ fn every_mode_prints_the_same() {
     }
 }
 
+/// `Array.sort` takes a function over `Dynamic`, so this closure over `String`, which also
+/// captures a counter, reaches it through a wrapper that converts the arguments.
+const SORT: &str = r#"class Main {
+	static function main() {
+		var words = ["pear", "apple", "fig", "banana"];
+		var calls = 0;
+		words.sort(function(a, b) {
+			calls++;
+			return a < b ? -1 : (a > b ? 1 : 0);
+		});
+		for (w in words)
+			Sys.println(w);
+		Sys.println(calls > 0);
+	}
+}
+"#;
+
+#[test]
+fn a_closure_used_at_another_function_type_runs_in_every_mode() {
+    let Some(home) = bundle() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let hxml = project(dir.path(), SORT);
+    for mode in ["interp", "hybrid", "jit"] {
+        let (output, _tmp) = ash_run(&home, &["--mode", mode], &hxml, &[]);
+        assert!(output.status.success(), "{mode}: {output:?}");
+        assert_eq!(
+            stdout(&output),
+            "apple\nbanana\nfig\npear\ntrue\n",
+            "{mode}"
+        );
+    }
+}
+
 /// `a * a + c` with a = 1 + 2^-27 and c = -(1 + 2^-26): 2^-54 when the multiply and the add round
 /// once, 0 when each rounds. The values are read at run time so the compiler cannot fold them.
 const FMA: &str = r#"class Main {

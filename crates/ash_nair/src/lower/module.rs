@@ -70,6 +70,10 @@ pub struct Module<'a> {
     /// lowered yet.
     pub(super) closures: FxHashMap<u32, ClosureFn>,
     pending_closures: Vec<u32>,
+    /// The function that converts a closure of the first type to the second, and the pairs not
+    /// lowered yet.
+    wrappers: FxHashMap<(TypeIx, TypeIx), u32>,
+    pending_wrappers: Vec<(TypeIx, TypeIx)>,
     /// The type of the environment that holds these types, each one a captured variable.
     env_types: FxHashMap<Vec<TypeIx>, TypeIx>,
     /// The functions a call through a method table may run, by the receiver's type and the slot.
@@ -97,6 +101,8 @@ impl<'a> Module<'a> {
             called: FxHashSet::default(),
             closures: FxHashMap::default(),
             pending_closures: Vec::new(),
+            wrappers: FxHashMap::default(),
+            pending_wrappers: Vec::new(),
             env_types: FxHashMap::default(),
             table_calls: FxHashMap::default(),
             ints: Vec::new(),
@@ -198,6 +204,11 @@ impl<'a> Module<'a> {
             } else if let Some(func) = self.pending_closures.pop() {
                 self.lower_closure(func)
                     .map_err(|why| format!("function#{func}: {why}"))?
+            } else if let Some((from, to)) = self.pending_wrappers.pop() {
+                self.lower_wrapper(from, to)
+                    .map_err(|why| format!("a function conversion: {why}"))?
+            } else if self.request_runtime_hooks() {
+                continue;
             } else {
                 break;
             };
@@ -222,6 +233,36 @@ impl<'a> Module<'a> {
             l.function.int_pool_base = self.ints.len();
         }
         Ok(out)
+    }
+
+    /// Asks for the methods the runtime calls by name on an object, with no call in the program
+    /// to name them. The runtime casts an object through its class's `__cast`, so every class the
+    /// file lays out gets the one it declares. True when that asked for a function not asked for
+    /// before.
+    fn request_runtime_hooks(&mut self) -> bool {
+        const HOOKS: [&str; 1] = ["__cast"];
+        let classes: Vec<u32> = self
+            .types
+            .table
+            .objs
+            .iter()
+            .filter_map(|o| self.types.class_id(&o.name))
+            .collect();
+        let mut asked = false;
+        for class in classes {
+            for hook in HOOKS {
+                let Some(field) = self.types.declared_field(class, hook) else {
+                    continue;
+                };
+                if self.tast.fields()[field as usize].func.get() != NONE
+                    && self.requested.insert(field)
+                {
+                    self.pending.push(field);
+                    asked = true;
+                }
+            }
+        }
+        asked
     }
 
     /// The type of an environment holding variables of these types: an enum of one construct.
@@ -271,6 +312,44 @@ impl<'a> Module<'a> {
         let function = FnLower::closure(self, func, &captures)?.run()?;
         Ok(Lowered {
             name: format!("function#{func}"),
+            findex,
+            sig,
+            function,
+            ctor_of: None,
+        })
+    }
+
+    /// The function index of the wrapper that takes a closure of type `from` and gives one of
+    /// type `to`, to be lowered the first time it is asked for.
+    pub(super) fn wrapper_function(&mut self, from: TypeIx, to: TypeIx) -> u32 {
+        if let Some(findex) = self.wrappers.get(&(from, to)) {
+            return *findex;
+        }
+        let findex = self
+            .types
+            .fun_id("", &format!("function_wrapper#{}", self.wrappers.len()));
+        self.wrappers.insert((from, to), findex);
+        self.pending_wrappers.push((from, to));
+        self.called.insert(findex);
+        findex
+    }
+
+    /// Lowers the wrapper of [`Module::wrapper_function`]: it takes the closure it wraps, then
+    /// the arguments of the type `to`.
+    fn lower_wrapper(&mut self, from: TypeIx, to: TypeIx) -> Result<Lowered> {
+        let findex = self.wrappers[&(from, to)];
+        let (HlType::Fun(inner, inner_ret), HlType::Fun(outer, outer_ret)) = (
+            self.types.table.types[from].clone(),
+            self.types.table.types[to].clone(),
+        ) else {
+            return Err("a conversion between types that are not functions".into());
+        };
+        let mut params = vec![from];
+        params.extend(outer.iter().copied());
+        let sig = self.types.table.add(HlType::Fun(params, outer_ret));
+        let function = FnLower::wrapper(self, from, &inner, inner_ret, &outer, outer_ret)?;
+        Ok(Lowered {
+            name: format!("function_wrapper#{findex}"),
             findex,
             sig,
             function,

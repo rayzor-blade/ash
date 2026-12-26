@@ -22,6 +22,7 @@ use crate::hl::{HlType, TypeIx};
 
 mod anons;
 mod arrays;
+mod call_results;
 mod class_values;
 mod closures;
 mod defaults;
@@ -897,7 +898,8 @@ impl<'m, 'a> FnLower<'m, 'a> {
         if self.is_void(want) {
             return Ok(Some(result));
         }
-        self.coerce_forced(result, want).map(Some)
+        let callee = *self.tast.node(self.kid(n, 0));
+        self.coerce_result(&callee, result, want).map(Some)
     }
 
     fn call_unconverted(&mut self, n: &NodeRec) -> Result<Option<ValueId>> {

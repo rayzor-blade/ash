@@ -117,7 +117,12 @@ impl<'m, 'a> FnLower<'m, 'a> {
             ));
         };
         match self.m.types.resolve_method(receiver_class, field)? {
-            Resolution::One(target) => self.direct_call(target, obj, &ids[1..]),
+            Resolution::One(target) => {
+                if let Some(done) = self.string_map_get_int(callee, target, obj, &ids[1..])? {
+                    return Ok(done);
+                }
+                self.direct_call(target, obj, &ids[1..])
+            }
             Resolution::Many { slot, targets } => {
                 let mut funs = Vec::new();
                 for target in targets {

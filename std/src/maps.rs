@@ -32,6 +32,17 @@ pub unsafe extern "C" fn hlp_hbget(
     unsafe { bytes::get(m, key) }
 }
 
+/// `hbget` of a map of `Int`, with the integer written to `out`. Only compiled Haxe that knows
+/// its map holds `Int` calls this.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hlp_hbget_i32(
+    m: *mut hl::hl_hb_map,
+    key: *mut hl::uchar,
+    out: *mut i32,
+) -> bool {
+    unsafe { bytes::get_i32(m, key, out) }
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hlp_hbexists(m: *mut hl::hl_hb_map, key: *mut hl::uchar) -> bool {
     unsafe { bytes::exists(m, key) }

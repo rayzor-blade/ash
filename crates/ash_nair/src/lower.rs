@@ -29,6 +29,7 @@ mod defaults;
 mod enums;
 mod init;
 mod intrinsics;
+mod maps;
 mod methods;
 mod module;
 mod nulls;

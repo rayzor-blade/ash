@@ -382,6 +382,25 @@ pub(super) unsafe fn get(m: *mut hl::hl_hb_map, key: *mut hl::uchar) -> *mut hl:
     }
 }
 
+/// `get` for a map of `Int`: the value under `key` is written to `out` as an integer, and the
+/// answer is whether there is one. A key that is absent and a key that holds null are the same
+/// answer, as they are for `get`.
+#[inline]
+pub(super) unsafe fn get_i32(m: *mut hl::hl_hb_map, key: *mut hl::uchar, out: *mut i32) -> bool {
+    unsafe {
+        let v = get(m, key);
+        if v.is_null() {
+            return false;
+        }
+        *out = if (*(*v).t).kind == hl::hl_type_kind_HI32 {
+            (*v).v.i
+        } else {
+            crate::cast::hlp_dyn_toint(v)
+        };
+        true
+    }
+}
+
 #[inline]
 pub(super) unsafe fn exists(m: *mut hl::hl_hb_map, key: *mut hl::uchar) -> bool {
     unsafe {

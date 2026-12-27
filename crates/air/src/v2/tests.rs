@@ -8783,11 +8783,119 @@ fn a_phi_of_boxes_with_no_null_needs_no_sentinel() {
 #[test]
 fn a_comparison_with_minus_one_is_left_boxed() {
     // Null would stand for -1, so `c != -1` could not tell them apart.
-    let (ops, regs) = nullable_int_compare(1, false, t(3));
+    let (ops, regs) = nullable_int_compare(1, false, t(4));
     let (f, stats) = run_unbox(&ops, &regs, &UNBOX_POOL_MINUS_ONE);
     assert_eq!(stats.replaced + stats.added, 0, "{}", f.dump());
     assert!(
         count_instrs(&f, |i| matches!(i, Instr::Null { .. })) == 1,
+        "{}",
+        f.dump()
+    );
+}
+
+/// `c = sel == 0 ? null : (dyn) x; if (c == null) return 1; return (int) c`.
+///
+/// r0 sel, r1 x, r2 c (dyn), r3 result, r4 zero.
+fn nullable_int_null_test(source: TypeRef) -> (Vec<Opcode>, Vec<TypeRef>) {
+    let regs = vec![t(3), source, t(5), t(3), t(3)];
+    let ops = vec![
+        Opcode::Int {
+            dst: Reg(4),
+            ptr: RefInt(0),
+        },
+        Opcode::JEq {
+            a: Reg(0),
+            b: Reg(4),
+            offset: 2,
+        },
+        Opcode::ToDyn {
+            dst: Reg(2),
+            src: Reg(1),
+        },
+        Opcode::JAlways { offset: 1 },
+        Opcode::Null { dst: Reg(2) },
+        Opcode::JNull {
+            reg: Reg(2),
+            offset: 2,
+        },
+        Opcode::SafeCast {
+            dst: Reg(3),
+            src: Reg(2),
+        },
+        Opcode::Ret { ret: Reg(3) },
+        Opcode::Int {
+            dst: Reg(3),
+            ptr: RefInt(2),
+        },
+        Opcode::Ret { ret: Reg(3) },
+    ];
+    (ops, regs)
+}
+
+fn int_constants(f: &Function, info: &UnboxInfo) -> Vec<i32> {
+    f.blocks
+        .iter()
+        .flat_map(|b| b.instrs.iter())
+        .filter_map(|i| match i {
+            Instr::Int { idx, .. } => f.int_at(*idx, |k| info.int_value(k)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn an_i32_next_to_null_is_not_confused_with_it() {
+    // An i32 can be -1, so null is carried as 0 and -1 never stands for it.
+    let (ops, regs) = nullable_int_compare(1, false, t(3));
+    let (f, stats) = run_unbox(&ops, &regs, &UNBOX_POOL);
+    assert!(stats.replaced >= 1, "{}", f.dump());
+    assert!(
+        !int_constants(&f, &UNBOX_POOL).contains(&-1),
+        "{}",
+        f.dump()
+    );
+    assert_eq!(
+        count_instrs(&f, |i| matches!(
+            i,
+            Instr::BinOp {
+                op: BinOp::SShr,
+                ..
+            }
+        )),
+        0,
+        "the cast back is a copy:\n{}",
+        f.dump()
+    );
+}
+
+#[test]
+fn an_i32_next_to_null_may_be_compared_with_minus_one_but_not_with_zero() {
+    // 0 is what null is carried as, so `c != 0` could not tell them apart; -1 is free.
+    let (ops, regs) = nullable_int_compare(1, false, t(3));
+    let (f, stats) = run_unbox(&ops, &regs, &UNBOX_POOL_MINUS_ONE);
+    assert!(stats.replaced >= 1, "{}", f.dump());
+    static UNBOX_POOL_ZERO: UnboxInfo = UnboxInfo(&[0, 0, 1]);
+    let (f, stats) = run_unbox(&ops, &regs, &UNBOX_POOL_ZERO);
+    assert_eq!(stats.replaced + stats.added, 0, "{}", f.dump());
+}
+
+#[test]
+fn a_test_for_null_of_an_i32_reads_a_flag_phi() {
+    let (ops, regs) = nullable_int_null_test(t(3));
+    let (f, stats) = run_unbox(&ops, &regs, &UNBOX_POOL);
+    assert!(stats.replaced >= 1, "{}", f.dump());
+    let phis = f.blocks.iter().map(|b| b.phis.len()).sum::<usize>();
+    assert_eq!(phis, 2, "the value and the flag:\n{}", f.dump());
+    assert_eq!(
+        count_instrs(&f, |i| matches!(
+            i,
+            Instr::Null { .. }
+                | Instr::Cast {
+                    kind: CastKind::ToDyn | CastKind::SafeCast,
+                    ..
+                }
+        )),
+        0,
         "{}",
         f.dump()
     );

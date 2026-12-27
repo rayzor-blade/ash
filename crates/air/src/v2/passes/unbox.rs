@@ -29,6 +29,12 @@
 //! leaves a phi of one box) needs no sentinel: it carries the integer, compares
 //! against any integer, and a cast back is a copy.
 //!
+//! A box of a full `i32` can hold -1, so with a null edge next to one the phi
+//! carries 0 for null instead, which is what the cast back answers for null,
+//! so that cast is a copy. A compare is exact against a constant other than
+//! 0. A test for null reads a second phi, 1 on the null edges and 0 on the
+//! others, which exists only when something tests.
+//!
 //! Anything else reading the phi (a store, a call, another phi) leaves it as
 //! it is. The values the new phi carries are given registers of their own,
 //! since their live ranges now reach the phi.
@@ -80,6 +86,9 @@ struct Candidate {
     phi: ValueId,
     /// Whether any edge is null, and so whether -1 stands for something.
     has_null: bool,
+    /// Null edge and an `i32` source, which can be -1: null is carried as 0 instead, with a flag
+    /// phi for the tests of null.
+    zero_null: bool,
     edges: Vec<(BlockId, Edge)>,
     reads: Vec<Read>,
     rejected: bool,
@@ -232,10 +241,12 @@ fn find_candidates(f: &Function, info: &dyn ModuleInfo) -> Vec<Candidate> {
             if boxed == 0 {
                 continue;
             }
+            let zero_null = nulls > 0 && edges.iter().any(|(_, e)| matches!(e, Edge::Value(_)));
             out.push(Candidate {
                 block: b,
                 phi: phi.dst,
                 has_null: nulls > 0,
+                zero_null,
                 edges,
                 reads: Vec::new(),
                 rejected: false,
@@ -254,9 +265,9 @@ fn collect_reads(f: &Function, info: &dyn ModuleInfo, candidates: &mut [Candidat
         .enumerate()
         .map(|(i, c)| (c.phi, i))
         .collect();
-    // `ToDyn` of an i32: `k`, and whether it is a known constant other
-    // than -1, which is what a compare needs when -1 stands for null.
-    let boxed_int = |v: ValueId| -> Option<(ValueId, bool)> {
+    // `ToDyn` of an i32: `k`, and the constant it is when that is known. A compare needs a
+    // constant other than what stands for null: -1, or 0 when null is carried as 0.
+    let boxed_int = |v: ValueId| -> Option<(ValueId, Option<i32>)> {
         let d = defs[v.idx()]?;
         let Instr::Cast {
             kind: CastKind::ToDyn,
@@ -269,14 +280,12 @@ fn collect_reads(f: &Function, info: &dyn ModuleInfo, candidates: &mut [Candidat
         if !info.value_is_i32(f.value_ty(*src)) || f.values[src.idx()].is_vector() {
             return None;
         }
-        let known = defs[src.idx()]
-            .and_then(
-                |sd| match &f.blocks[sd.block.idx()].instrs[sd.instr_idx()?] {
-                    Instr::Int { idx, .. } => f.int_at(*idx, |i| info.int_value(i)),
-                    _ => None,
-                },
-            )
-            .is_some_and(|c| c != -1);
+        let known = defs[src.idx()].and_then(|sd| {
+            match &f.blocks[sd.block.idx()].instrs[sd.instr_idx()?] {
+                Instr::Int { idx, .. } => f.int_at(*idx, |i| info.int_value(i)),
+                _ => None,
+            }
+        });
         Some((*src, known))
     };
     for (b, blk) in f.blocks.iter().enumerate() {
@@ -322,8 +331,12 @@ fn collect_reads(f: &Function, info: &dyn ModuleInfo, candidates: &mut [Candidat
                 (CondKind::Eq | CondKind::NotEq, Some(bb)) if (*a == u) != (*bb == u) => {
                     let phi_first = *a == u;
                     let other = if phi_first { *bb } else { *a };
+                    let cand = &candidates[c];
+                    let null_is = if cand.zero_null { 0 } else { -1 };
                     match boxed_int(other) {
-                        Some((k, known)) if known || !candidates[c].has_null => {
+                        Some((k, known))
+                            if !cand.has_null || known.is_some_and(|v| v != null_is) =>
+                        {
                             candidates[c].reads.push(Read::Compare {
                                 block: b,
                                 k,
@@ -354,7 +367,15 @@ fn rewrite(
 ) {
     let pool = |i: usize| info.int_value(i);
     let q = fresh(f, ty);
-    let minus_one = f.intern_int(-1, pool);
+    // the constants of the scheme in use: -1 for null, or 0 and 1 for the value and the flag
+    let (minus_one, zero, one) = if c.zero_null {
+        (0, f.intern_int(0, pool), f.intern_int(1, pool))
+    } else {
+        (f.intern_int(-1, pool), 0, 0)
+    };
+    // With null carried as 0, a second phi says which edges were null, when anything asks.
+    let flag = (c.zero_null && c.reads.iter().any(|r| matches!(r, Read::IsNull { .. })))
+        .then(|| fresh(f, ty));
 
     // The widenings first, each placed by what its source is defined by.
     let mut widened: FxHashMap<ValueId, ValueId> = FxHashMap::default();
@@ -391,7 +412,8 @@ fn rewrite(
                 else {
                     continue;
                 };
-                if !c.has_null {
+                // with null carried as 0, the cast back is the value itself
+                if !c.has_null || c.zero_null {
                     f.blocks[block].instrs[pos] = Instr::Copy { dst, src: q };
                     stats.replaced += 1;
                     continue;
@@ -441,21 +463,21 @@ fn rewrite(
                 }
             }
             Read::IsNull { block } => {
+                // the flag is 1 on a null edge: -1 is the value itself otherwise
                 let m = fresh(f, ty);
-                f.blocks[block].instrs.insert(
-                    0,
-                    Instr::Int {
-                        dst: m,
-                        idx: minus_one,
-                    },
-                );
+                let (idx, tested) = match flag {
+                    Some(n) => (zero, n),
+                    None => (minus_one, q),
+                };
+                f.blocks[block].instrs.insert(0, Instr::Int { dst: m, idx });
                 if let Terminator::CondJump { cond, a, b, .. } = &mut f.blocks[block].term {
-                    *cond = if *cond == CondKind::Null {
+                    let null = *cond == CondKind::Null;
+                    *cond = if null == flag.is_none() {
                         CondKind::Eq
                     } else {
                         CondKind::NotEq
                     };
-                    (*a, *b) = (q, Some(m));
+                    (*a, *b) = (tested, Some(m));
                     stats.replaced += 1;
                 }
             }
@@ -463,24 +485,42 @@ fn rewrite(
     }
 
     let mut incoming = Vec::with_capacity(c.edges.len());
+    let mut flags = Vec::new();
     for (pred, edge) in &c.edges {
         match edge {
             Edge::Value(v) => incoming.push((*pred, *v)),
             Edge::Widen(v) => incoming.push((*pred, widened[v])),
             Edge::Null => {
                 let m = fresh(f, ty);
-                f.blocks[pred.idx()].instrs.insert(
-                    0,
-                    Instr::Int {
-                        dst: m,
-                        idx: minus_one,
-                    },
-                );
+                let idx = if c.zero_null { zero } else { minus_one };
+                f.blocks[pred.idx()]
+                    .instrs
+                    .insert(0, Instr::Int { dst: m, idx });
                 stats.added += 1;
                 incoming.push((*pred, m));
             }
         }
+        if flag.is_some() {
+            let m = fresh(f, ty);
+            let idx = if matches!(edge, Edge::Null) {
+                one
+            } else {
+                zero
+            };
+            f.blocks[pred.idx()]
+                .instrs
+                .insert(0, Instr::Int { dst: m, idx });
+            stats.added += 1;
+            flags.push((*pred, m));
+        }
     }
     f.blocks[c.block].phis.push(Phi { dst: q, incoming });
+    if let Some(n) = flag {
+        f.blocks[c.block].phis.push(Phi {
+            dst: n,
+            incoming: flags,
+        });
+        stats.added += 1;
+    }
     stats.added += 1;
 }

@@ -1,6 +1,7 @@
 // charCodeAt answers Null<Int>. Every way a program can read it, at the edges
 // where null, 0 and the largest unit meet: before the start, at the end, a NUL
-// character, U+FFFF, and arithmetic on the result.
+// character, U+FFFF, and arithmetic on the result. A nullable Int that holds any
+// integer, -1 and 0 included, is not taken for the null next to it.
 class TestUnboxNull {
 	static function describe(s:String):String {
 		var out = [];
@@ -40,6 +41,22 @@ class TestUnboxNull {
 		return nulls;
 	}
 
+	static inline function pick(f:Bool, x:Int):Null<Int> {
+		return f ? x : null;
+	}
+
+	static function use(f:Bool, x:Int):Int {
+		var c = pick(f, x);
+		if (c == null)
+			return 100;
+		return c + 1;
+	}
+
+	static function same(f:Bool, x:Int, k:Int):String {
+		var c = pick(f, x);
+		return c == k ? "equal" : "different";
+	}
+
 	static function main() {
 		Sys.println(describe("AB"));
 		Sys.println(describe(""));
@@ -53,5 +70,13 @@ class TestUnboxNull {
 		Sys.println(c == 65535);
 		Sys.println(c != 65535);
 		Sys.println(c + 1);
+		for (x in [-2, -1, 0, 1, 62])
+			Sys.println("use " + x + " " + use(true, x) + " " + use(false, x));
+		for (k in [-1, 0, 5])
+			Sys.println("same " + k + " " + same(true, -1, k) + " " + same(true, 0, k) + " " + same(false, 0, k));
+		var t = 0;
+		for (i in 0...3000)
+			t += use(i % 2 == 0, -1) + use(i % 2 == 1, i);
+		Sys.println("total " + t);
 	}
 }

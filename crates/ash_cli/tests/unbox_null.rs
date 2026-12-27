@@ -1,6 +1,6 @@
 //! `charCodeAt` answers `Null<Int>`; the pass that carries it unboxed has to
 //! read exactly what the boxed code read, at the edges where null, 0 and the
-//! largest unit meet.
+//! largest unit meet. A nullable `Int` that holds -1 or 0 is not taken for null.
 mod common;
 
 use common::{ash_cli_bin, haxe_available, render_output, run_with_timeout, tests_dir};
@@ -18,7 +18,16 @@ null,A,nul,#65536,#123,null,null\n\
 2\n\
 true\n\
 false\n\
-65536\n";
+65536\n\
+use -2 -1 100\n\
+use -1 0 100\n\
+use 0 1 100\n\
+use 1 2 100\n\
+use 62 63 100\n\
+same -1 equal different different\n\
+same 0 different equal different\n\
+same 5 different different different\n\
+total 2551500\n";
 
 #[test]
 fn a_nullable_char_code_reads_the_same_unboxed() {

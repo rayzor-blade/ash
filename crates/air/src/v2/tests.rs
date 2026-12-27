@@ -8902,6 +8902,59 @@ fn a_test_for_null_of_an_i32_reads_a_flag_phi() {
 }
 
 #[test]
+fn a_phi_that_is_only_tested_for_null_is_carried_as_a_flag() {
+    // `c = sel == 0 ? null : (dyn) x; return c == null ? 0 : 1`: no cast or compare says which
+    // integer type to use, so the source's does.
+    let regs = vec![t(3), t(3), t(5), t(3), t(3)];
+    let ops = vec![
+        Opcode::Int {
+            dst: Reg(4),
+            ptr: RefInt(0),
+        },
+        Opcode::JEq {
+            a: Reg(0),
+            b: Reg(4),
+            offset: 2,
+        },
+        Opcode::ToDyn {
+            dst: Reg(2),
+            src: Reg(1),
+        },
+        Opcode::JAlways { offset: 1 },
+        Opcode::Null { dst: Reg(2) },
+        Opcode::JNull {
+            reg: Reg(2),
+            offset: 2,
+        },
+        Opcode::Int {
+            dst: Reg(3),
+            ptr: RefInt(2),
+        },
+        Opcode::Ret { ret: Reg(3) },
+        Opcode::Int {
+            dst: Reg(3),
+            ptr: RefInt(0),
+        },
+        Opcode::Ret { ret: Reg(3) },
+    ];
+    let (f, stats) = run_unbox(&ops, &regs, &UNBOX_POOL);
+    assert!(stats.replaced >= 1, "{}", f.dump());
+    assert_eq!(
+        count_instrs(&f, |i| matches!(
+            i,
+            Instr::Null { .. }
+                | Instr::Cast {
+                    kind: CastKind::ToDyn,
+                    ..
+                }
+        )),
+        0,
+        "{}",
+        f.dump()
+    );
+}
+
+#[test]
 fn a_nullable_int_that_is_also_returned_is_left_boxed() {
     let (ops, regs) = nullable_int_compare(1, true, t(3));
     let (f, stats) = run_unbox(&ops, &regs, &UNBOX_POOL);

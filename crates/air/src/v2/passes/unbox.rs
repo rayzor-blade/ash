@@ -98,11 +98,20 @@ impl Candidate {
     /// The i32 type of the new phi, taken from a read that produces or
     /// consumes one.
     fn int_type(&self, f: &Function) -> Option<TypeRef> {
-        self.reads.iter().find_map(|r| match r {
-            Read::Int { dst, .. } => Some(f.value_ty(*dst)),
-            Read::Compare { k, .. } => Some(f.value_ty(*k)),
-            Read::IsNull { .. } => None,
-        })
+        self.reads
+            .iter()
+            .find_map(|r| match r {
+                Read::Int { dst, .. } => Some(f.value_ty(*dst)),
+                Read::Compare { k, .. } => Some(f.value_ty(*k)),
+                Read::IsNull { .. } => None,
+            })
+            // a phi that is only tested for null: the type of an i32 source
+            .or_else(|| {
+                self.edges.iter().find_map(|(_, e)| match e {
+                    Edge::Value(v) => Some(f.value_ty(*v)),
+                    _ => None,
+                })
+            })
     }
 }
 

@@ -4,13 +4,13 @@
 
 use super::hi64_tests::Mutator;
 use super::*;
-use crate::hl::vdynamic;
+use crate::hl::{hl_hb_map, vdynamic};
 
-fn utf16(s: &str) -> Vec<u16> {
+pub(super) fn utf16(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(Some(0)).collect()
 }
 
-unsafe fn boxed(v: i32) -> *mut vdynamic {
+pub(super) unsafe fn boxed(v: i32) -> *mut vdynamic {
     unsafe {
         let mut raw = v;
         let d =

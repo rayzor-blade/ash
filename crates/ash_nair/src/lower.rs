@@ -108,6 +108,7 @@ struct FnLower<'m, 'a> {
     caught: FxHashSet<Var>,
     /// The parameters with a default, which the body starts by settling.
     defaults: Vec<DefaultArg>,
+    proxies: methods::Proxies,
 }
 
 /// A parameter with a default value: the local it is, the value the caller passed, the type the
@@ -188,8 +189,10 @@ impl<'m, 'a> FnLower<'m, 'a> {
             loop_traps: Vec::new(),
             caught: FxHashSet::default(),
             defaults: Vec::new(),
+            proxies: methods::Proxies::default(),
         };
         if rec.root.get() != NONE {
+            trycatch::assigned_in(tast, rec.root.get(), &mut s.proxies.assigned);
             address_taken(tast, rec.root.get(), &mut s.address_taken);
             trycatch::trap_written(tast, rec.root.get(), &mut s.address_taken);
         }
@@ -302,6 +305,7 @@ impl<'m, 'a> FnLower<'m, 'a> {
             loop_traps: Vec::new(),
             caught: FxHashSet::default(),
             defaults: Vec::new(),
+            proxies: methods::Proxies::default(),
         };
         let entry = s.new_block();
         s.seal(entry);
@@ -728,6 +732,7 @@ impl<'m, 'a> FnLower<'m, 'a> {
         };
         let dst = self.value(to);
         self.emit(Instr::Cast { kind, dst, src: v });
+        self.note_proxy(kind, from, dst, v);
         Ok(dst)
     }
 
@@ -882,6 +887,7 @@ impl<'m, 'a> FnLower<'m, 'a> {
             self.default_value(ty)?
         };
         let b = self.cur.ok_or("a declaration in unreachable code")?;
+        self.note_local(local, v);
         self.write_var(local, b, v);
         Ok(())
     }

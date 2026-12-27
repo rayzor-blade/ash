@@ -26,7 +26,7 @@ pub(super) struct TrapRegion {
 }
 
 /// The local `node` names, through parentheses.
-fn local_of(tast: Tast, mut node: u32) -> Option<Var> {
+pub(super) fn local_of(tast: Tast, mut node: u32) -> Option<Var> {
     loop {
         let n = *tast.node(node);
         match n.kind {
@@ -38,7 +38,7 @@ fn local_of(tast: Tast, mut node: u32) -> Option<Var> {
 }
 
 /// The locals that `node` assigns, or steps with `++` and `--`.
-fn assigned_in(tast: Tast, node: u32, out: &mut FxHashSet<Var>) {
+pub(super) fn assigned_in(tast: Tast, node: u32, out: &mut FxHashSet<Var>) {
     let n = *tast.node(node);
     let kids: Vec<u32> = tast.kid_ids(&n).collect();
     let target = match n.kind {

@@ -1,11 +1,24 @@
 //! Calls of methods: the arguments, and which function an `object.method(...)` reaches.
 
 use air::v2::ir::*;
+use air::v2::{FxHashMap, FxHashSet};
 use ash_tast::format::*;
 
-use super::{FnLower, Result, THIS};
+use super::trycatch::local_of;
+use super::{FnLower, Result, THIS, Var};
 use crate::build::Resolution;
 use crate::hl::{HlType, TypeIx};
+
+/// What a body knows about the interface proxies it made from objects.
+#[derive(Default)]
+pub(super) struct Proxies {
+    /// The object each proxy was made from.
+    of: FxHashMap<ValueId, ValueId>,
+    /// The object behind a local that holds a proxy and is never assigned after its declaration.
+    local: FxHashMap<Var, ValueId>,
+    /// The locals the body assigns, or steps with `++` and `--`.
+    pub(super) assigned: FxHashSet<Var>,
+}
 
 impl<'m, 'a> FnLower<'m, 'a> {
     /// The arguments of a call of `field`, converted to its parameters, behind `lead`.
@@ -94,6 +107,9 @@ impl<'m, 'a> FnLower<'m, 'a> {
             return Ok(None);
         };
         let held = self.val_ty(obj);
+        if let HlType::Virtual(v) = self.m.types.table.types[held] {
+            return self.interface_call(self.kid(callee, 0), obj, v, field, ids);
+        }
         let Some(receiver_class) = self.m.types.class_of_object(held) else {
             return Err(format!(
                 "{class}.{name}: a call on {:?} is not lowered yet",
@@ -166,11 +182,24 @@ impl<'m, 'a> FnLower<'m, 'a> {
         let Some(obj) = self.expr(self.kid(callee, 0))? else {
             return Ok(Some(None));
         };
+        Ok(Some(self.call_slot(obj, slot, &params, ret, &ids[1..])?))
+    }
+
+    /// Calls the method at `slot` of the structure or interface `obj` is typed as, with the
+    /// arguments `ids` converted to the slot's parameters.
+    fn call_slot(
+        &mut self,
+        obj: ValueId,
+        slot: usize,
+        params: &[TypeIx],
+        ret: TypeIx,
+        ids: &[u32],
+    ) -> Result<Option<ValueId>> {
         self.emit(Instr::NullCheck { value: obj });
         let mut args = vec![obj];
-        for (k, p) in ids[1..].iter().zip(&params) {
+        for (k, p) in ids.iter().zip(params) {
             let Some(v) = self.expr(*k)? else {
-                return Ok(Some(None));
+                return Ok(None);
             };
             args.push(self.coerce(v, *p)?);
         }
@@ -180,7 +209,75 @@ impl<'m, 'a> FnLower<'m, 'a> {
             field: slot,
             args,
         });
-        Ok(Some((!self.is_void(ret)).then_some(dst)))
+        Ok((!self.is_void(ret)).then_some(dst))
+    }
+
+    /// Notes that the conversion `kind` of `src` made `dst`, when it makes a proxy of an object.
+    pub(super) fn note_proxy(&mut self, kind: CastKind, from: TypeIx, dst: ValueId, src: ValueId) {
+        if kind == CastKind::ToVirtual && matches!(self.m.types.table.types[from], HlType::Obj(_)) {
+            self.proxies.of.insert(dst, src);
+        }
+    }
+
+    /// Notes that `local` is declared holding `value`: a proxy that nothing replaces names its
+    /// object wherever the local is read. Only a body of the file says which locals it assigns.
+    pub(super) fn note_local(&mut self, local: Var, value: ValueId) {
+        if let Some(&source) = self.proxies.of.get(&value)
+            && self.func != NONE
+            && !self.proxies.assigned.contains(&local)
+            && !self.address_taken.contains(&local)
+        {
+            self.proxies.local.insert(local, source);
+        }
+    }
+
+    /// `object.method(arguments)` where the node `receiver` is typed as the interface whose
+    /// structure type is `v`. A proxy made here from an object of known class calls that class's
+    /// own function, unless a subclass overrides the method; any other receiver is called
+    /// through the interface's method slot, as genhl does.
+    fn interface_call(
+        &mut self,
+        receiver: u32,
+        obj: ValueId,
+        v: usize,
+        field: u32,
+        ids: &[u32],
+    ) -> Result<Option<ValueId>> {
+        let source = self
+            .proxies
+            .of
+            .get(&self.resolve(obj))
+            .copied()
+            .or_else(|| {
+                let local = local_of(self.tast, receiver)?;
+                self.proxies.local.get(&local).copied()
+            });
+        if let Some(source) = source
+            && let Some(class) = self.m.types.class_of_object(self.val_ty(source))
+            && let Ok(Resolution::One(target)) = self.m.types.resolve_method(class, field)
+        {
+            self.emit(Instr::NullCheck { value: source });
+            return self.direct_call(target, source, &ids[1..]);
+        }
+        let name = self.m.types.field_name(field).to_owned();
+        let Some(slot) = self.m.types.table.virts[v]
+            .iter()
+            .position(|(f, _)| *f == name)
+        else {
+            return Err(format!("{name} is not a method of the interface"));
+        };
+        let slot_ty = self.m.types.table.virts[v][slot].1;
+        let HlType::Method(params, ret) = self.m.types.table.types[slot_ty].clone() else {
+            return Err(format!("{name} is not a method of the interface"));
+        };
+        if params.len() != ids.len() - 1 {
+            return Err(format!(
+                "{name}: {} arguments for {} parameters",
+                ids.len() - 1,
+                params.len()
+            ));
+        }
+        self.call_slot(obj, slot, &params, ret, &ids[1..])
     }
 
     /// Makes the functions reachable that a call through the structure `v` may run on an object of

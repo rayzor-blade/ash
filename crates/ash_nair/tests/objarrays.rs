@@ -78,13 +78,14 @@ fn object_arrays_are_read_written_and_built() {
         .filter(|i| matches!(i, Instr::Call { .. }))
         .count();
     assert_eq!(calls, 1, "{}", put.dump());
-    // the result of pop is Dynamic until the call site checks it
+    // pop is declared to return the type parameter: its Dynamic result is moved to the element
+    // type unchecked, as genhl does
     let last = &by_name(&done, "Main.last").function;
     assert!(
         last.blocks.iter().flat_map(|b| b.instrs.iter()).any(|i| matches!(
             i,
             Instr::Cast {
-                kind: air::v2::ir::CastKind::SafeCast,
+                kind: air::v2::ir::CastKind::UnsafeCast,
                 ..
             }
         )),

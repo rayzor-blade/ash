@@ -27,5 +27,19 @@ class Main {
 		return m.get(k);
 	}
 
+	// an Int that is never null
+	static function put(m:Map<String, Int>, k:String, v:Int):Void {
+		m.set(k, v);
+	}
+
+	// a value that may be null, which the map has to be able to hold
+	static function putMaybe(m:Map<String, Int>, k:String, v:Null<Int>):Void {
+		m.set(k, v);
+	}
+
+	static function putText(m:Map<String, String>, k:String, v:String):Void {
+		m.set(k, v);
+	}
+
 	static function main() {}
 }

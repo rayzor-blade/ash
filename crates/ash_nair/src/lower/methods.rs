@@ -121,6 +121,9 @@ impl<'m, 'a> FnLower<'m, 'a> {
                 if let Some(done) = self.string_map_get_int(callee, target, obj, &ids[1..])? {
                     return Ok(done);
                 }
+                if let Some(done) = self.string_map_set_int(callee, target, obj, &ids[1..])? {
+                    return Ok(done);
+                }
                 self.direct_call(target, obj, &ids[1..])
             }
             Resolution::Many { slot, targets } => {

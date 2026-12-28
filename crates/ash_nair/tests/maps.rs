@@ -1,6 +1,7 @@
 //! `get` of a string map of `Int`: the runtime reads the integer, and the answer is a null or a
 //! box in the two arms of a branch. A caller that only tests it for null or reads it as an
 //! integer is left with no box after the AIR passes; one that hands it on keeps the box.
+//! `set` of an `Int` that is never null passes the integer, so the call makes no box.
 
 mod common;
 
@@ -50,7 +51,7 @@ fn dynamic_reads(f: &Function) -> usize {
 }
 
 #[test]
-fn the_box_of_a_string_map_get_is_gone_when_it_is_only_tested_and_read() {
+fn a_string_map_of_int_makes_no_box_where_the_program_needs_none() {
     let Some(compiler) = common::native_haxe() else {
         eprintln!("skipped: set ASH_HAXE_HOME to a Haxe compiler bundle");
         return;
@@ -59,7 +60,10 @@ fn the_box_of_a_string_map_get_is_gone_when_it_is_only_tested_and_read() {
     let tast = Tast::parse(&bytes).expect("a valid TAST file");
     let mut module = Module::new(tast);
     let class = module.types.class_id("Main").expect("the class");
-    let entries: Vec<u32> = ["bump", "present", "value", "kept", "text"]
+    let names = [
+        "bump", "present", "value", "kept", "text", "put", "putMaybe", "putText",
+    ];
+    let entries: Vec<u32> = names
         .iter()
         .map(|n| {
             module
@@ -90,6 +94,22 @@ fn the_box_of_a_string_map_get_is_gone_when_it_is_only_tested_and_read() {
     }
     assert_eq!(reads("Main.text"), 0);
 
+    // the integer goes in by value, once, where the value is an Int that is never null
+    let typed_set = module.types.fun_id("std", "hbset_i32") as usize;
+    let sets = |name: &str| {
+        count(
+            &by_name(&done, name).function,
+            |i| matches!(i, Instr::Call { fun, .. } if *fun == typed_set),
+        )
+    };
+    for name in ["Main.bump", "Main.put"] {
+        assert_eq!(sets(name), 1, "{name}");
+    }
+    assert_eq!(boxes(&by_name(&done, "Main.put").function), 0);
+    for name in ["Main.putMaybe", "Main.putText"] {
+        assert_eq!(sets(name), 0, "{name}");
+    }
+
     let info = NairModule::new(&module, &done);
     // the pass that carries a nullable integer unboxed is part of O3
     for level in [OptLevel::O3] {
@@ -100,9 +120,9 @@ fn the_box_of_a_string_map_get_is_gone_when_it_is_only_tested_and_read() {
             verify(&f).unwrap_or_else(|e| panic!("{name} after {level:?}: {e}\n{}", f.dump()));
             f
         };
-        // the set still boxes its value; the get leaves none
+        // neither the set nor the get leaves a box
         let bump = optimized("Main.bump");
-        assert_eq!(boxes(&bump), 1, "{level:?}\n{}", bump.dump());
+        assert_eq!(boxes(&bump), 0, "{level:?}\n{}", bump.dump());
         assert_eq!(dynamic_reads(&bump), 0, "{level:?}\n{}", bump.dump());
         for name in ["Main.present", "Main.value"] {
             let f = optimized(name);

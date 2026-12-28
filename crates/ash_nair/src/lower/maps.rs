@@ -1,9 +1,12 @@
-//! `get` of a string map whose values are `Int`.
+//! `get` and `set` of a string map whose values are `Int`.
 //!
-//! The call answers `Null<Int>`. The runtime reads the integer out of the map's own box, and the
-//! answer is built again from a branch: a box in the arm that found a value, null in the other.
-//! That is the shape the AIR pass that carries a nullable integer unboxed reads, so a caller that
-//! only tests the answer for null or reads it as an integer never makes the box.
+//! `get` answers `Null<Int>`. The runtime reads the integer out of the map, and the answer is
+//! built again from a branch: a box in the arm that found a value, null in the other. That is
+//! the shape the AIR pass that carries a nullable integer unboxed reads, so a caller that only
+//! tests the answer for null or reads it as an integer never makes the box.
+//!
+//! `set` passes the integer itself, which the runtime keeps unboxed, so no box is made on the
+//! way in.
 
 use air::v2::ir::*;
 use ash_tast::format::*;
@@ -114,5 +117,66 @@ impl<'m, 'a> FnLower<'m, 'a> {
         self.seal(join);
         self.cur = Some(join);
         self.read_var(result, join).map(|v| Some(Some(v)))
+    }
+
+    /// `map.set(key, value)` where `target` is `haxe.ds.StringMap.set`, the map holds `Int` and
+    /// the value is an `Int` that is never null. `None` for any other call.
+    pub(super) fn string_map_set_int(
+        &mut self,
+        callee: &NodeRec,
+        target: u32,
+        obj: ValueId,
+        ids: &[u32],
+    ) -> Result<Option<Option<ValueId>>> {
+        let owner = self.tast.fields()[target as usize].owner.get();
+        if self.m.types.class_name(owner) != "haxe.ds.StringMap"
+            || self.m.types.field_name(target) != "set"
+            || ids.len() != 2
+        {
+            return Ok(None);
+        }
+        let called = self.node_ty(callee)?;
+        let HlType::Fun(params, _) = self.m.types.table.types[called].clone() else {
+            return Ok(None);
+        };
+        // A value that may be null keeps the call, which stores the null.
+        let held = *self.tast.node(ids[1]);
+        let held = self.node_ty(&held)?;
+        if params.len() != 2
+            || self.m.types.table.types[params[1]] != HlType::I32
+            || self.m.types.table.types[held] != HlType::I32
+        {
+            return Ok(None);
+        }
+        let map = self.val_ty(obj);
+        let (Some(table), Some(bytes)) = (
+            self.m.types.slot_in(map, "h"),
+            self.m.types.slot_in(params[0], "bytes"),
+        ) else {
+            return Ok(None);
+        };
+
+        let Some(key) = self.expr(ids[0])? else {
+            return Ok(Some(None));
+        };
+        let key = self.coerce(key, params[0])?;
+        let Some(value) = self.expr(ids[1])? else {
+            return Ok(Some(None));
+        };
+        let value = self.coerce(value, params[1])?;
+        // a null map or key fails as the call would
+        self.emit(Instr::NullCheck { value: obj });
+        self.emit(Instr::NullCheck { value: key });
+        let h = self.load_field(obj, table);
+        let buffer = self.load_field(key, bytes);
+        let void = self.ty_of(HlType::Void);
+        let fun = self.std_native("hbset_i32", &[table.ty, bytes.ty, params[1]], void);
+        let dst = self.value(void);
+        self.emit(Instr::Call {
+            dst,
+            fun,
+            args: vec![h, buffer, value],
+        });
+        Ok(Some(None))
     }
 }

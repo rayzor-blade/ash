@@ -1,1 +1,1 @@
-{"author":{"id":"609bf866d4a5d716c19faf5d617b3bf3de478230d29602d72aad5aa90a80466f"},"ops":[{"type":5,"timestamp":1798370502,"nonce":"VMl/5lFigDTeFNK/MOnWd9Vgyq8=","added":["bug","area:air"],"removed":null}]}
+{"author":{"id":"609bf866d4a5d716c19faf5d617b3bf3de478230d29602d72aad5aa90a80466f"},"ops":[{"type":3,"timestamp":1798495809,"nonce":"pjUTfqbV/todgVbt7g109nhQU0k=","message":"Another repro: Map\u003cString, Int\u003e.copy() fails with 'no conversion from {} to obj:haxe.ds.StringMap yet' (main of a program that calls s.copy()).","files":null}]}

@@ -156,3 +156,148 @@ fn a_large_key_set_that_grows_through_every_resize_agrees_with_the_old_layout() 
         unsafe { run(seed, 5_000, 60_000, 500) };
     }
 }
+
+/// How the random sets reach the table that may hold its values unboxed.
+#[derive(Clone, Copy)]
+enum Sets {
+    /// `hlp_hbset_i32`.
+    Typed,
+    /// Typed, boxed, and now and then null, which turns an unboxed map into a boxed one.
+    Mixed,
+}
+
+/// Both tables hold the same entries and list them in the same order.
+unsafe fn assert_twins(typed: *mut hl_hb_map, plain: *mut hl_hb_map, context: &str) {
+    unsafe {
+        assert_eq!(hlp_hbsize(typed), hlp_hbsize(plain), "{context}: size");
+        let (typed_keys, plain_keys) = (hlp_hbkeys(typed), hlp_hbkeys(plain));
+        let (typed_values, plain_values) = (hlp_hbvalues(typed), hlp_hbvalues(plain));
+        let n = (*typed_keys).size as usize;
+        assert_eq!(n, (*plain_keys).size as usize, "{context}: key count");
+        for i in 0..n {
+            let a = *crate::types::hl_aptr::<*const u16>(typed_keys).add(i);
+            let b = *crate::types::hl_aptr::<*const u16>(plain_keys).add(i);
+            assert_eq!(text(a), text(b), "{context}: key {i}");
+            let a = *crate::types::hl_aptr::<*mut vdynamic>(typed_values).add(i);
+            let b = *crate::types::hl_aptr::<*mut vdynamic>(plain_values).add(i);
+            assert_eq!(value(a), value(b), "{context}: value {i}");
+        }
+    }
+}
+
+/// `ops` random operations on a table that takes typed sets and on one that only ever takes
+/// boxes, which is the layout the old-layout tests above already hold to HashLink's order.
+unsafe fn run_twins(seed: u64, universe: usize, ops: usize, check_every: usize, sets: Sets) {
+    unsafe {
+        let _gc = Mutator::enter();
+        let mut keys: Vec<Vec<u16>> = (0..universe)
+            .map(|i| utf16(&format!("k{i}-{}", "ab".repeat(i % 9))))
+            .collect();
+        let (typed, plain) = (hlp_hballoc(), hlp_hballoc());
+        let mut rng = Rng(seed | 1);
+        for step in 0..ops {
+            let key = keys[rng.below(universe)].as_mut_ptr() as *mut hl::uchar;
+            match rng.below(100) {
+                0..=59 => {
+                    // The counting idiom reads a key and then writes it.
+                    if rng.below(3) == 0 {
+                        assert_eq!(
+                            value(hlp_hbget(typed, key)),
+                            value(hlp_hbget(plain, key)),
+                            "step {step}: get"
+                        );
+                    }
+                    let v = step as i32;
+                    let pick = match sets {
+                        Sets::Typed => 0,
+                        Sets::Mixed => rng.below(100),
+                    };
+                    match pick {
+                        0..=69 => hlp_hbset_i32(typed, key, v),
+                        70..=96 => hlp_hbset(typed, key, boxed(v)),
+                        _ => {
+                            hlp_hbset(typed, key, std::ptr::null_mut());
+                            hlp_hbset(plain, key, std::ptr::null_mut());
+                            continue;
+                        }
+                    }
+                    hlp_hbset(plain, key, boxed(v));
+                }
+                60..=74 => assert_eq!(
+                    value(hlp_hbget(typed, key)),
+                    value(hlp_hbget(plain, key)),
+                    "step {step}: get"
+                ),
+                75..=84 => assert_eq!(
+                    hlp_hbexists(typed, key),
+                    hlp_hbexists(plain, key),
+                    "step {step}: exists"
+                ),
+                85..=98 => assert_eq!(
+                    hlp_hbremove(typed, key),
+                    hlp_hbremove(plain, key),
+                    "step {step}: remove"
+                ),
+                _ => {
+                    if rng.below(20) == 0 {
+                        hlp_hbclear(typed);
+                        hlp_hbclear(plain);
+                    }
+                }
+            }
+            if step % check_every == 0 {
+                assert_twins(typed, plain, &format!("seed {seed} step {step}"));
+            }
+        }
+        assert_twins(typed, plain, &format!("seed {seed} end"));
+    }
+}
+
+#[test]
+fn typed_sets_on_a_small_key_set_list_as_boxed_sets_do() {
+    for seed in 1..=4 {
+        unsafe { run_twins(seed, 24, 20_000, 250, Sets::Typed) };
+    }
+}
+
+#[test]
+fn typed_sets_that_cross_the_index_width_list_as_boxed_sets_do() {
+    for seed in 1..=3 {
+        unsafe { run_twins(seed, 300, 30_000, 250, Sets::Typed) };
+    }
+}
+
+#[test]
+fn typed_sets_that_grow_through_every_resize_list_as_boxed_sets_do() {
+    for seed in 1..=2 {
+        unsafe { run_twins(seed, 5_000, 60_000, 500, Sets::Typed) };
+    }
+}
+
+#[test]
+fn typed_boxed_and_null_sets_mixed_list_as_boxed_sets_do() {
+    for seed in 1..=4 {
+        unsafe { run_twins(seed, 24, 20_000, 250, Sets::Mixed) };
+        unsafe { run_twins(seed, 300, 30_000, 250, Sets::Mixed) };
+    }
+}
+
+#[test]
+fn typed_keys_inserted_one_by_one_list_as_boxed_keys_do_at_the_sizes_that_resize() {
+    let _gc = Mutator::enter();
+    unsafe {
+        let mut keys: Vec<Vec<u16>> = (0..700).map(|i| utf16(&format!("key{i}"))).collect();
+        let (typed, plain) = (hlp_hballoc(), hlp_hballoc());
+        let checked = [
+            1, 2, 3, 4, 5, 7, 8, 16, 32, 64, 127, 128, 129, 130, 255, 256, 257, 700,
+        ];
+        for (i, key) in keys.iter_mut().enumerate() {
+            let key = key.as_mut_ptr() as *mut hl::uchar;
+            hlp_hbset_i32(typed, key, i as i32);
+            hlp_hbset(plain, key, boxed(i as i32));
+            if checked.contains(&(i + 1)) {
+                assert_twins(typed, plain, &format!("after {} keys", i + 1));
+            }
+        }
+    }
+}

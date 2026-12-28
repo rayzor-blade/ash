@@ -43,6 +43,13 @@ pub unsafe extern "C" fn hlp_hbget_i32(
     unsafe { bytes::get_i32(m, key, out) }
 }
 
+/// `hbset` of an `Int`, which a map of `Int` keeps unboxed. Only compiled Haxe that knows its
+/// map holds `Int` calls this.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hlp_hbset_i32(m: *mut hl::hl_hb_map, key: *mut hl::uchar, value: i32) {
+    unsafe { bytes::set_i32(m, key, value) }
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hlp_hbexists(m: *mut hl::hl_hb_map, key: *mut hl::uchar) -> bool {
     unsafe { bytes::exists(m, key) }

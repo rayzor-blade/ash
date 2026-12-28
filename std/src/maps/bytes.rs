@@ -29,6 +29,37 @@ struct Map {
     ncells: i32,
     nentries: i32,
     maxentries: i32,
+    /// Every value is an `Int` held in the slot's value word instead of a box. Only `set_i32`
+    /// turns it on; a value that is not an `Int` turns it off.
+    raw: bool,
+}
+
+/// Whether a map may hold its `Int` values unboxed. A 32-bit word in a scanned slot can look
+/// like a heap address there, so only 64-bit targets do.
+const RAW_VALUES: bool = cfg!(target_pointer_width = "64");
+
+fn raw_word(v: i32) -> *mut hl::vdynamic {
+    v as u32 as usize as *mut hl::vdynamic
+}
+
+fn raw_value(word: *mut hl::vdynamic) -> i32 {
+    word as usize as u32 as i32
+}
+
+unsafe fn box_int(mut v: i32) -> *mut hl::vdynamic {
+    unsafe {
+        crate::cast::hlp_make_dyn(
+            &raw mut v as *mut std::os::raw::c_void,
+            crate::types::hlt_i32(),
+        )
+    }
+}
+
+/// The integer in a box of kind `Int`; `None` for null and for every other box.
+unsafe fn int_in(value: *mut hl::vdynamic) -> Option<i32> {
+    unsafe {
+        (!value.is_null() && (*(*value).t).kind == hl::hl_type_kind_HI32).then(|| (*value).v.i)
+    }
 }
 
 /// The entry count at which HashLink widened its chain indexes from one byte to four. Growing past
@@ -212,6 +243,61 @@ pub(super) unsafe fn alloc() -> *mut hl::hl_hb_map {
 pub(super) unsafe fn set(m: *mut hl::hl_hb_map, key: *mut hl::uchar, value: *mut hl::vdynamic) {
     unsafe {
         let m = m as *mut Map;
+        if (*m).raw {
+            match int_in(value) {
+                Some(v) => return set_word(m, key, raw_word(v)),
+                None => demote(m),
+            }
+        }
+        set_word(m, key, value)
+    }
+}
+
+/// `set` of an `Int` value. A map with no entries takes the integers unboxed; one that has boxed
+/// values keeps them boxed.
+#[inline]
+pub(super) unsafe fn set_i32(m: *mut hl::hl_hb_map, key: *mut hl::uchar, value: i32) {
+    unsafe {
+        let m = m as *mut Map;
+        if !(*m).raw {
+            if !RAW_VALUES || (*m).nentries != 0 {
+                return set_word(m, key, box_int(value));
+            }
+            (*m).raw = true;
+        }
+        set_word(m, key, raw_word(value))
+    }
+}
+
+/// Gives every value of a raw map its box, the form every other reader expects.
+#[cold]
+unsafe fn demote(m: *mut Map) {
+    unsafe {
+        for i in 0..(*m).maxentries as usize {
+            let slot = (*m).slots.add(i);
+            if !(*slot).key.is_null() {
+                (*slot).value = box_int(raw_value((*slot).value));
+                crate::gc::write_barrier(&raw mut (*slot).value as usize);
+            }
+        }
+        (*m).raw = false;
+    }
+}
+
+/// Stores `value` in `slot`; a raw map holds no pointer there, so it needs no barrier.
+#[inline(always)]
+unsafe fn store_value(m: *mut Map, slot: *mut Slot, value: *mut hl::vdynamic) {
+    unsafe {
+        (*slot).value = value;
+        if !(*m).raw {
+            crate::gc::write_barrier(&raw mut (*slot).value as usize);
+        }
+    }
+}
+
+/// `set` with the value as the table holds it: a box, or an integer when the map is raw.
+unsafe fn set_word(m: *mut Map, key: *mut hl::uchar, value: *mut hl::vdynamic) {
+    unsafe {
         if env_flag!("ASH_MAP_TRACE") {
             eprintln!(
                 "[hbset] map={:#x} key={:#x} val={:#x}",
@@ -229,8 +315,7 @@ pub(super) unsafe fn set(m: *mut hl::hl_hb_map, key: *mut hl::uchar, value: *mut
             {
                 let slot = (*m).slots.add(last_slot);
                 if !(*slot).key.is_null() && ucmp((*slot).key, key) == 0 {
-                    (*slot).value = value;
-                    crate::gc::write_barrier(&raw mut (*slot).value as usize);
+                    store_value(m, slot, value);
                     return;
                 }
             }
@@ -242,8 +327,7 @@ pub(super) unsafe fn set(m: *mut hl::hl_hb_map, key: *mut hl::uchar, value: *mut
             while c >= 0 {
                 let slot = (*m).slots.add(c as usize);
                 if (*slot).hash == hash && ucmp((*slot).key, key) == 0 {
-                    (*slot).value = value;
-                    crate::gc::write_barrier(&raw mut (*slot).value as usize);
+                    store_value(m, slot, value);
                     return;
                 }
                 c = (*slot).next;
@@ -271,7 +355,9 @@ unsafe fn insert_new(m: *mut Map, key: *mut hl::uchar, hash: u32, value: *mut hl
         };
         *head = c;
         crate::gc::write_barrier(&raw mut (*slot).key as usize);
-        crate::gc::write_barrier(&raw mut (*slot).value as usize);
+        if !(*m).raw {
+            crate::gc::write_barrier(&raw mut (*slot).value as usize);
+        }
         (*m).nentries += 1;
     }
 }
@@ -361,10 +447,10 @@ unsafe fn resize(m: *mut Map) {
     }
 }
 
-#[inline]
-pub(super) unsafe fn get(m: *mut hl::hl_hb_map, key: *mut hl::uchar) -> *mut hl::vdynamic {
+/// The slot holding `key`, and the memo for the `set` that follows.
+#[inline(always)]
+unsafe fn find(m: *mut Map, key: *mut hl::uchar) -> *mut Slot {
     unsafe {
-        let m = m as *mut Map;
         if m.is_null() || (*m).slots.is_null() {
             return ptr::null_mut();
         }
@@ -374,11 +460,26 @@ pub(super) unsafe fn get(m: *mut hl::hl_hb_map, key: *mut hl::uchar) -> *mut hl:
             let slot = (*m).slots.add(c as usize);
             if (*slot).hash == hash && ucmp((*slot).key, key) == 0 {
                 LAST_HIT.set([m as usize, key as usize, c as usize]);
-                return (*slot).value;
+                return slot;
             }
             c = (*slot).next;
         }
         ptr::null_mut()
+    }
+}
+
+#[inline]
+pub(super) unsafe fn get(m: *mut hl::hl_hb_map, key: *mut hl::uchar) -> *mut hl::vdynamic {
+    unsafe {
+        let m = m as *mut Map;
+        let slot = find(m, key);
+        if slot.is_null() {
+            ptr::null_mut()
+        } else if (*m).raw {
+            box_int(raw_value((*slot).value))
+        } else {
+            (*slot).value
+        }
     }
 }
 
@@ -388,7 +489,16 @@ pub(super) unsafe fn get(m: *mut hl::hl_hb_map, key: *mut hl::uchar) -> *mut hl:
 #[inline]
 pub(super) unsafe fn get_i32(m: *mut hl::hl_hb_map, key: *mut hl::uchar, out: *mut i32) -> bool {
     unsafe {
-        let v = get(m, key);
+        let m = m as *mut Map;
+        let slot = find(m, key);
+        if slot.is_null() {
+            return false;
+        }
+        let v = (*slot).value;
+        if (*m).raw {
+            *out = raw_value(v);
+            return true;
+        }
         if v.is_null() {
             return false;
         }
@@ -496,8 +606,15 @@ pub(super) unsafe fn values(m: *mut hl::hl_hb_map) -> *mut hl::varray {
         }
         let out = crate::types::hl_aptr::<*mut hl::vdynamic>(a);
         let mut p = 0;
+        let raw = (*m).raw;
         for_each_slot(m, |slot| {
-            *out.add(p) = slot.value;
+            if raw {
+                // the array can be old by now, and the box is new
+                *out.add(p) = box_int(raw_value(slot.value));
+                crate::gc::write_barrier(out.add(p) as usize);
+            } else {
+                *out.add(p) = slot.value;
+            }
             p += 1;
         });
         a
@@ -525,4 +642,10 @@ pub(super) unsafe fn size(m: *mut hl::hl_hb_map) -> i32 {
             (*(m as *mut Map)).nentries
         }
     }
+}
+
+/// Whether the map holds its values unboxed.
+#[cfg(test)]
+pub(super) unsafe fn is_raw(m: *mut hl::hl_hb_map) -> bool {
+    unsafe { (*(m as *mut Map)).raw }
 }

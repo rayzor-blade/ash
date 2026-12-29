@@ -1658,9 +1658,10 @@ impl<'ctx> JITModule<'ctx> {
     /// Refuse a promotion the shared path would not pay for: it charges for
     /// the whole module, and a ceiling below High cannot repay that. A
     /// reload's recompile is exempt, because the body it replaces is the
-    /// wrong one.
+    /// wrong one, and so is a function with no other compiled tier, because
+    /// the interpreter is what a decline leaves it on.
     fn decline_shared_promotion(&self, findex: usize) -> Result<()> {
-        if self.aot || self.reload_recompile {
+        if self.aot || self.reload_recompile || self.sole_tier {
             return Ok(());
         }
         let Some(raw) = self

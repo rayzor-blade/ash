@@ -188,6 +188,9 @@ pub struct JITModule<'ctx> {
     /// compiles whatever the cost heuristics say, because the alternative is
     /// running the old body.
     pub(crate) reload_recompile: bool,
+    /// A promotion here is the function's only compiled tier, so declining it leaves the
+    /// interpreter running it.
+    pub(crate) sole_tier: bool,
     /// Whether MCJIT has generated the shared module's code. It does that
     /// once, at the first address asked of the module; a body lowered into
     /// it afterwards never becomes code.
@@ -585,6 +588,7 @@ impl<'ctx> JITModule<'ctx> {
             shared_runtime: None,
             hot_reload: false,
             reload_recompile: false,
+            sole_tier: false,
             shared_emitted: false,
             sealed_bodies: Default::default(),
             aot,
@@ -947,6 +951,10 @@ impl<'ctx> JITModule<'ctx> {
         self.reload_recompile = enabled;
     }
 
+    pub fn set_sole_tier(&mut self, enabled: bool) {
+        self.sole_tier = enabled;
+    }
+
     pub fn set_lazy_compilation(&mut self, enabled: bool) {
         self.lazy_compilation = enabled;
     }
@@ -1067,6 +1075,7 @@ impl<'ctx> JITModule<'ctx> {
             shared_runtime: Some(shared.clone()),
             hot_reload: false,
             reload_recompile: false,
+            sole_tier: false,
             shared_emitted: false,
             sealed_bodies: Default::default(),
             aot: false,

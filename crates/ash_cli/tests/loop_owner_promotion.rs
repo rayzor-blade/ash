@@ -153,3 +153,28 @@ fn a_function_called_in_a_promoted_loop_is_promoted_with_it() {
         "the loop proposed none of its calls\n{stderr}"
     );
 }
+
+/// With the ladder pinned to LLVM there is no Cranelift code to fall back on, so a function whose
+/// ceiling is low is compiled all the same. Declined, it stayed on the interpreter for the whole run.
+#[test]
+fn a_function_with_a_low_ceiling_is_compiled_when_llvm_is_the_only_tier() {
+    let mut command = Command::new(ash_cli_bin());
+    command
+        .args(["--jit-tier", "llvm", "--jit-log"])
+        .arg(tests_dir().join("test_loop_callee.hl"));
+    let result = run_with_timeout(command, Duration::from_secs(120));
+    assert!(
+        !result.timed_out && result.output.status.success(),
+        "{}",
+        render_output(&result.output)
+    );
+    let stdout = String::from_utf8_lossy(&result.output.stdout);
+    assert!(stdout.contains("done true"), "{stdout}");
+    let stderr = String::from_utf8_lossy(&result.output.stderr);
+    assert!(
+        !stderr
+            .lines()
+            .any(|l| l.contains("blacklist") && l.contains("declined")),
+        "a function was declined with nothing to fall back to\n{stderr}"
+    );
+}

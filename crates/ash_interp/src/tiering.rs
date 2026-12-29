@@ -2682,6 +2682,8 @@ pub(crate) fn compile_with_llvm(
         return std::ptr::null_mut();
     };
     let module = &mut module.0;
+    // Pinned to LLVM, or Cranelift refused it: nothing compiled is left to run the function.
+    module.set_sole_tier(tier == 0);
 
     // Arm a broker-local recovery point: a hardware fault during compilation
     // (e.g., a torn read of a type pointer the main thread is still

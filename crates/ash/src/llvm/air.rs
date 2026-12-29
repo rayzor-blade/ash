@@ -214,6 +214,27 @@ pub(crate) fn promotion_wants_full_module(
     })
 }
 
+/// Functions a promoted loop calls, by findex.
+static HOT_CALLEES: std::sync::Mutex<Option<std::collections::HashSet<usize>>> =
+    std::sync::Mutex::new(None);
+
+/// Records that a loop which reached the top tier calls `findex` once per iteration or more. Its
+/// call count says more than its ceiling does, so a promotion of it is not declined for the
+/// ceiling.
+pub fn note_hot_callee(findex: usize) {
+    if let Ok(mut set) = HOT_CALLEES.lock() {
+        set.get_or_insert_with(Default::default).insert(findex);
+    }
+}
+
+pub(crate) fn is_hot_callee(findex: usize) -> bool {
+    HOT_CALLEES
+        .lock()
+        .ok()
+        .and_then(|set| set.as_ref().map(|s| s.contains(&findex)))
+        .unwrap_or(false)
+}
+
 /// What the optimising tier could win on a function, before spending a
 /// compile to find out.
 ///

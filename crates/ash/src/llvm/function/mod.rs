@@ -1676,7 +1676,7 @@ impl<'ctx> JITModule<'ctx> {
             return Ok(());
         }
         let ceiling = super::air::llvm_ceiling(&self.bytecode, raw);
-        if super::air::shared_promote_allows(ceiling) {
+        if super::air::shared_promote_allows(ceiling) || super::air::is_hot_callee(findex) {
             return Ok(());
         }
         Err(anyhow!(

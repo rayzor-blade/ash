@@ -89,6 +89,7 @@ pub(crate) fn propose(ctx: &Arc<TieredSharedCtx>, findex: usize) {
             .lock()
             .expect("called_from_loop mutex poisoned")
             .insert(callee);
+        ash_core::llvm::air::note_hot_callee(callee);
         super::promotion_queue::submit(ctx, bound, callee, u32::MAX, true, Some(findex));
         proposed += 1;
         if ctx.tier_log {

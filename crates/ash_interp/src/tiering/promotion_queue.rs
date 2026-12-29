@@ -5,8 +5,9 @@
 //! baseline installed, with several re-tier entries to build, kept every later
 //! proposal waiting behind it, including the loops that compiled code had
 //! counted hot. Proposals wait here instead and the promoter is handed one job
-//! at a time. A proposal a compiled loop earned runs before one made without
-//! evidence, a job whose loops have stopped counting runs last, and arrival
+//! at a time. A proposal that rests on loop iterations somebody counted, in the
+//! interpreter or in compiled code, runs before one made when a baseline
+//! installed, a job whose loops have stopped counting runs last, and arrival
 //! order decides the rest: the loop that reached its threshold first is the
 //! hotter one. A second proposal for a function already waiting adds its
 //! evidence to the job, and the calls of a function that has landed take the
@@ -29,8 +30,9 @@ struct Job<B> {
     findex: usize,
     bound: B,
     calls: u32,
-    /// Compiled loops, or the loops of a function that reached the top tier,
-    /// counted the heat behind this proposal.
+    /// Loop iterations, counted in the interpreter or in compiled code, or the
+    /// loops of a function that reached the top tier, are the evidence behind
+    /// this proposal.
     counted: bool,
     /// Iterations the function's compiled loops had counted when it was
     /// queued, if it has any.
@@ -150,7 +152,7 @@ fn iterations_of(ctx: &TieredSharedCtx, findex: usize) -> Option<u64> {
 
 /// Queue the top-tier compile of `findex`. `calls` is what the compile is told
 /// about the function's interpreted entries. `counted` says the proposal rests
-/// on iterations that compiled code counted. `parent` is the function that
+/// on loop iterations that somebody counted. `parent` is the function that
 /// reached the top tier and whose loops call `findex`.
 pub(crate) fn submit(
     ctx: &Arc<TieredSharedCtx>,

@@ -1942,7 +1942,12 @@ impl<'ctx> JITModule<'ctx> {
             // Bounded as a promotion is: what is left stays a declaration,
             // which the trampolines below and the binding after the middle
             // end turn into slot calls or calls to installed code.
-            let rest = self.lower_pending_up_to(CALLEE_BODIES_PER_COMPILE, false)?;
+            let budget = if own_callees::enabled() {
+                ENTRY_CALLEE_BODIES
+            } else {
+                CALLEE_BODIES_PER_COMPILE
+            };
+            let rest = self.lower_pending_up_to(budget, false)?;
             if !rest.is_empty() && std::env::var_os("ASH_OSR_LOG").is_some() {
                 eprintln!(
                     "[osr] findex={} pc={header_pc}: {} queued bodies called through their slots",
@@ -4423,6 +4428,11 @@ impl<'ctx> JITModule<'ctx> {
 /// unbounded it took hundreds of bodies into one compile; the bodies the
 /// inliner can use are the root's near callees.
 const CALLEE_BODIES_PER_COMPILE: usize = 64;
+
+/// How many callee bodies a re-tier entry lowers beside its loop. An entry is
+/// built once per exit pc, so the closure it lowers is paid for many times over;
+/// `ASH_OWN_MODULE_CALLEES=0` restores `CALLEE_BODIES_PER_COMPILE`.
+const ENTRY_CALLEE_BODIES: usize = 8;
 
 /// Report a promotion whose middle end ran longer than `ASH_PROMOTE_SLOW_MS`
 /// (default 1000; set 0 to report every promotion).

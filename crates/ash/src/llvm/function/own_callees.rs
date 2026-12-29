@@ -42,7 +42,7 @@ pub(super) fn body_has_trap(f: &HLFunction) -> bool {
     }
 }
 
-fn enabled() -> bool {
+pub(super) fn enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var("ASH_OWN_MODULE_CALLEES").map_or(true, |v| v != "0"))
 }

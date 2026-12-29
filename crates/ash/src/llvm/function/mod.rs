@@ -63,6 +63,7 @@ mod memory;
 mod natives;
 mod nested_strip;
 mod objects;
+mod own_callees;
 mod simd;
 
 /// Compile unresolved natives to call-time trap stubs instead of failing the
@@ -921,10 +922,10 @@ impl<'ctx> JITModule<'ctx> {
 
         let built: Result<()> = (|| {
             self.compile_function(findex)?;
-            // Callees stay declarations, bound below to the addresses the host
-            // already holds. Lowering copies of them here costs as much as the
-            // shared module and buys nothing measurable -- a function that
-            // needs them is sent down the shared path instead.
+            // The calls its loops still make get copies here for the inliner
+            // (`lower_loop_callees`). Every other callee stays a declaration,
+            // bound below to the address the host already holds.
+            self.lower_loop_callees(findex, &modname)?;
             self.pending_compilations.clear();
             self.define_table_trampolines()
         })();
@@ -4189,16 +4190,7 @@ impl<'ctx> JITModule<'ctx> {
         let mut n = 0;
         for (findex, fv) in cache {
             let has_trap = match self.findexes.get(findex) {
-                Some(FuncPtr::Fun(i)) => {
-                    let f = &self.bytecode.functions[*i];
-                    match f.air_body() {
-                        Some(air) => air.has_trap,
-                        None => f
-                            .ops()
-                            .iter()
-                            .any(|op| matches!(op, Opcode::Trap { .. } | Opcode::EndTrap { .. })),
-                    }
-                }
+                Some(FuncPtr::Fun(i)) => own_callees::body_has_trap(&self.bytecode.functions[*i]),
                 _ => false,
             };
             if has_trap {

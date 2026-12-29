@@ -41,5 +41,41 @@ class Main {
 		m.set(k, v);
 	}
 
+	// the same, for an int map
+	static function bumpAt(m:Map<Int, Int>, k:Int):Int {
+		var c = m.get(k);
+		var n = c == null ? 1 : c + 1;
+		m.set(k, n);
+		return n;
+	}
+
+	static function presentAt(m:Map<Int, Int>, k:Int):Bool {
+		return m.get(k) != null;
+	}
+
+	static function valueAt(m:Map<Int, Int>, k:Int):Int {
+		return m.get(k);
+	}
+
+	static function keptAt(m:Map<Int, Int>, k:Int):Null<Int> {
+		return m.get(k);
+	}
+
+	static function textAt(m:Map<Int, String>, k:Int):String {
+		return m.get(k);
+	}
+
+	static function putAt(m:Map<Int, Int>, k:Int, v:Int):Void {
+		m.set(k, v);
+	}
+
+	static function putMaybeAt(m:Map<Int, Int>, k:Int, v:Null<Int>):Void {
+		m.set(k, v);
+	}
+
+	static function putTextAt(m:Map<Int, String>, k:Int, v:String):Void {
+		m.set(k, v);
+	}
+
 	static function main() {}
 }

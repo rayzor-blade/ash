@@ -4733,7 +4733,7 @@ impl HLInterpreter {
             return;
         };
         let calls = t.calls.get(findex).copied().unwrap_or(0);
-        crate::tiering::submit_promotion(&t.shared_ctx, bound.clone(), findex, calls, false);
+        crate::tiering::submit_promotion(&t.shared_ctx, bound.clone(), findex, calls, false, None);
         if t.shared_ctx.tier_log {
             eprintln!("[tier] {reason} proposes findex={findex} tier=llvm");
         }

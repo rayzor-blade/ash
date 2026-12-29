@@ -1859,7 +1859,7 @@ unsafe extern "C" fn loops_hot(arg: usize, findex: usize) {
     {
         return;
     }
-    promotion_queue::submit(&ctx, bound, findex, u32::MAX, true);
+    promotion_queue::submit(&ctx, bound, findex, u32::MAX, true, None);
     if ctx.tier_log {
         eprintln!("[tier] loops propose findex={findex} tier=llvm");
     }
@@ -1890,7 +1890,7 @@ pub(crate) fn queue_llvm_promotion(
     if baseline_is_llvm || !has_retier_site {
         return None;
     }
-    promotion_queue::submit(ctx, bound.clone(), findex, u32::MAX, false);
+    promotion_queue::submit(ctx, bound.clone(), findex, u32::MAX, false, None);
     Some(true)
 }
 

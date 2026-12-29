@@ -8,27 +8,26 @@
 //! at a time. A proposal a compiled loop earned runs before one made without
 //! evidence, a job whose loops have stopped counting runs last, and arrival
 //! order decides the rest: the loop that reached its threshold first is the
-//! hotter one.
+//! hotter one. A second proposal for a function already waiting adds its
+//! evidence to the job, and the calls of a function that has landed take the
+//! place in line the function had.
 use super::{TieredSharedCtx, tiered_compile_tier};
 use beadie::TieredBound;
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
 #[derive(Default)]
 pub(crate) struct PromotionQueue {
-    state: Mutex<State>,
+    state: Mutex<Queue<TieredBound>>,
 }
 
-#[derive(Default)]
-struct State {
-    pending: Vec<Job>,
-    /// A job handed to the promoter has not finished.
-    busy: bool,
-    next_seq: u64,
-}
+/// Where a job stands in arrival order: its own arrival, or the arrival of the
+/// function it follows and then its own.
+type Seq = (u64, u64);
 
-struct Job {
+struct Job<B> {
     findex: usize,
-    bound: TieredBound,
+    bound: B,
     calls: u32,
     /// Compiled loops, or the loops of a function that reached the top tier,
     /// counted the heat behind this proposal.
@@ -36,7 +35,27 @@ struct Job {
     /// Iterations the function's compiled loops had counted when it was
     /// queued, if it has any.
     iterations: Option<u64>,
-    seq: u64,
+    seq: Seq,
+}
+
+struct Queue<B> {
+    pending: Vec<Job<B>>,
+    /// A job handed to the promoter has not finished.
+    busy: bool,
+    arrivals: u64,
+    /// Where each function that was handed to the promoter stood.
+    landed: HashMap<usize, u64>,
+}
+
+impl<B> Default for Queue<B> {
+    fn default() -> Self {
+        Queue {
+            pending: Vec::new(),
+            busy: false,
+            arrivals: 0,
+            landed: HashMap::new(),
+        }
+    }
 }
 
 /// Smaller runs first. A job whose compiled loops have not counted an
@@ -46,7 +65,7 @@ struct Job {
 struct Rank {
     idle: bool,
     uncounted: bool,
-    seq: u64,
+    seq: Seq,
 }
 
 /// Whether compiled loops that counted `then` iterations when a job was
@@ -56,11 +75,55 @@ fn counted_nothing(then: Option<u64>, now: Option<u64>) -> bool {
     then.is_some() && then == now
 }
 
-fn rank(job: &Job, iterations_now: Option<u64>) -> Rank {
-    Rank {
-        idle: counted_nothing(job.iterations, iterations_now),
-        uncounted: !job.counted,
-        seq: job.seq,
+impl<B> Queue<B> {
+    /// Queue a proposal. `parent` is the function whose loops make it, if any.
+    fn push(
+        &mut self,
+        findex: usize,
+        bound: B,
+        calls: u32,
+        counted: bool,
+        iterations: Option<u64>,
+        parent: Option<usize>,
+    ) {
+        if let Some(job) = self.pending.iter_mut().find(|j| j.findex == findex) {
+            job.counted |= counted;
+            return;
+        }
+        let arrival = self.arrivals;
+        self.arrivals += 1;
+        let seq = match parent.and_then(|p| self.landed.get(&p)) {
+            Some(&at) => (at, arrival),
+            None => (arrival, 0),
+        };
+        self.pending.push(Job {
+            findex,
+            bound,
+            calls,
+            counted,
+            iterations,
+            seq,
+        });
+    }
+
+    /// The job the promoter runs next, if it is free. `iterations` reads the
+    /// count of a function's compiled loops now.
+    fn take(&mut self, iterations: impl Fn(usize) -> Option<u64>) -> Option<Job<B>> {
+        if self.busy {
+            return None;
+        }
+        let best = (0..self.pending.len()).min_by_key(|&i| {
+            let job = &self.pending[i];
+            Rank {
+                idle: counted_nothing(job.iterations, iterations(job.findex)),
+                uncounted: !job.counted,
+                seq: job.seq,
+            }
+        })?;
+        self.busy = true;
+        let job = self.pending.swap_remove(best);
+        self.landed.insert(job.findex, job.seq.0);
+        Some(job)
     }
 }
 
@@ -87,13 +150,15 @@ fn iterations_of(ctx: &TieredSharedCtx, findex: usize) -> Option<u64> {
 
 /// Queue the top-tier compile of `findex`. `calls` is what the compile is told
 /// about the function's interpreted entries. `counted` says the proposal rests
-/// on iterations that compiled code counted.
+/// on iterations that compiled code counted. `parent` is the function that
+/// reached the top tier and whose loops call `findex`.
 pub(crate) fn submit(
     ctx: &Arc<TieredSharedCtx>,
     bound: TieredBound,
     findex: usize,
     calls: u32,
     counted: bool,
+    parent: Option<usize>,
 ) {
     if super::direct_promotions() {
         if let Some(adapter) = ctx.adapter.upgrade() {
@@ -105,48 +170,24 @@ pub(crate) fn submit(
         return;
     }
     let iterations = iterations_of(ctx, findex);
-    {
-        let mut state = ctx
-            .promotions
-            .state
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        if state.pending.iter().any(|j| j.findex == findex) {
-            return;
-        }
-        let seq = state.next_seq;
-        state.next_seq += 1;
-        state.pending.push(Job {
-            findex,
-            bound,
-            calls,
-            counted,
-            iterations,
-            seq,
-        });
-    }
+    ctx.promotions
+        .state
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .push(findex, bound, calls, counted, iterations, parent);
     pump(ctx);
 }
 
 /// Hand the promoter the best waiting job, if it is free.
 fn pump(ctx: &Arc<TieredSharedCtx>) {
-    let job = {
-        let mut state = ctx
-            .promotions
-            .state
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        if state.busy || state.pending.is_empty() {
-            return;
-        }
-        let best = (0..state.pending.len())
-            .min_by_key(|&i| {
-                let job = &state.pending[i];
-                rank(job, iterations_of(ctx, job.findex))
-            })
-            .expect("pending is not empty");
-        state.busy = true;
-        state.pending.swap_remove(best)
+    let job = ctx
+        .promotions
+        .state
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .take(|findex| iterations_of(ctx, findex));
+    let Some(job) = job else {
+        return;
     };
     let Some(adapter) = ctx.adapter.upgrade() else {
         // The runtime is going away; nothing will run what is left.
@@ -172,28 +213,91 @@ fn pump(ctx: &Arc<TieredSharedCtx>) {
 mod tests {
     use super::*;
 
-    fn r(idle: bool, uncounted: bool, seq: u64) -> Rank {
-        Rank {
-            idle,
-            uncounted,
-            seq,
+    fn none(_: usize) -> Option<u64> {
+        None
+    }
+
+    fn order(queue: &mut Queue<()>, now: impl Fn(usize) -> Option<u64> + Copy) -> Vec<usize> {
+        let mut out = Vec::new();
+        while let Some(job) = queue.take(now) {
+            out.push(job.findex);
+            queue.busy = false;
         }
+        out
     }
 
     #[test]
     fn a_proposal_with_counted_loops_runs_before_one_without() {
-        assert!(r(false, false, 9) < r(false, true, 1));
+        let mut q = Queue::default();
+        q.push(1, (), 0, false, None, None);
+        q.push(2, (), 0, true, None, None);
+        assert_eq!(order(&mut q, none), vec![2, 1]);
     }
 
     #[test]
     fn the_same_evidence_keeps_its_arrival_order() {
-        assert!(r(false, false, 1) < r(false, false, 2));
-        assert!(r(false, true, 1) < r(false, true, 2));
+        let mut q = Queue::default();
+        for f in [5, 3, 9] {
+            q.push(f, (), 0, true, None, None);
+        }
+        assert_eq!(order(&mut q, none), vec![5, 3, 9]);
     }
 
     #[test]
     fn a_job_that_stopped_counting_goes_last_whatever_its_evidence() {
-        assert!(r(false, true, 9) < r(true, false, 1));
+        let mut q = Queue::default();
+        q.push(1, (), 0, true, Some(40), None);
+        q.push(2, (), 0, false, Some(7), None);
+        // function 1 has counted nothing since it was queued, function 2 has
+        let now = |f: usize| Some(if f == 1 { 40 } else { 90 });
+        assert_eq!(order(&mut q, now), vec![2, 1]);
+    }
+
+    #[test]
+    fn a_second_proposal_adds_its_evidence_and_keeps_its_place() {
+        let mut q = Queue::default();
+        q.push(1, (), 0, false, None, None);
+        q.push(2, (), 0, true, None, None);
+        q.push(1, (), 0, true, None, None);
+        assert_eq!(q.pending.len(), 2);
+        // 1 arrived before 2 and is counted now
+        assert_eq!(order(&mut q, none), vec![1, 2]);
+    }
+
+    #[test]
+    fn the_calls_of_a_landed_function_take_its_place_in_line() {
+        let mut q = Queue::default();
+        q.push(10, (), 0, true, None, None);
+        q.push(20, (), 0, true, None, None);
+        let first = q.take(none).expect("a job");
+        assert_eq!(first.findex, 10);
+        q.busy = false;
+        q.push(30, (), 0, true, None, None);
+        // 10's loops call 11 and 12, which arrive after 20 and 30 did
+        q.push(11, (), 0, true, None, Some(10));
+        q.push(12, (), 0, true, None, Some(10));
+        assert_eq!(order(&mut q, none), vec![11, 12, 20, 30]);
+    }
+
+    #[test]
+    fn the_calls_of_a_function_that_never_landed_arrive_in_turn() {
+        let mut q = Queue::default();
+        q.push(10, (), 0, true, None, None);
+        q.push(11, (), 0, true, None, Some(99));
+        assert_eq!(order(&mut q, none), vec![10, 11]);
+    }
+
+    #[test]
+    fn nothing_is_handed_out_while_the_promoter_is_busy() {
+        let mut q = Queue::default();
+        q.push(1, (), 0, true, None, None);
+        q.push(2, (), 0, true, None, None);
+        assert!(q.take(none).is_some());
+        assert!(q.take(none).is_none());
+        q.busy = false;
+        assert!(q.take(none).is_some());
+        q.busy = false;
+        assert!(q.take(none).is_none());
     }
 
     #[test]

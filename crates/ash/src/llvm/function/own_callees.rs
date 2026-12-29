@@ -48,6 +48,34 @@ pub(super) fn enabled() -> bool {
 }
 
 impl<'ctx> JITModule<'ctx> {
+    /// Drop from the queue the callees `root` calls only outside its loops.
+    /// An entry that lowers one makes it a candidate for inlining into code
+    /// that runs once per call, and what stays a declaration is a slot call.
+    pub(super) fn leave_cold_entry_callees(&mut self, root: usize) {
+        if self.hot_reload || !enabled() || self.pending_compilations.is_empty() {
+            return;
+        }
+        let bytecode = std::sync::Arc::clone(&self.bytecode);
+        let Some(FuncPtr::Fun(root_slot)) = self.findexes.get(&root).cloned() else {
+            return;
+        };
+        let cold: std::collections::HashSet<usize> = crate::llvm::air::outside_loop_callees(
+            &bytecode,
+            &bytecode.functions[root_slot],
+            false,
+        )
+        .into_iter()
+        .collect();
+        let before = self.pending_compilations.len();
+        self.pending_compilations.retain(|i| !cold.contains(i));
+        if Self::bundle_log() && self.pending_compilations.len() < before {
+            eprintln!(
+                "[tier] entry of {root} leaves {} callee(s) outside its loops as calls",
+                before - self.pending_compilations.len()
+            );
+        }
+    }
+
     /// Lower the bodies of `root`'s loop callees into the module being built.
     ///
     /// Each copy is renamed for this module and made internal, so it cannot

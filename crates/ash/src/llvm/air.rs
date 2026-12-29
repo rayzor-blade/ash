@@ -148,6 +148,40 @@ pub fn loop_callees(bc: &DecodedBytecode, f: &HLFunction, hot_reload: bool) -> V
     found.into_iter().collect()
 }
 
+/// Direct callees that `f` calls, but only from outside every loop: calls the
+/// repeating path never makes, so nothing they cost recurs. Ascending, without
+/// `f` itself.
+pub fn outside_loop_callees(bc: &DecodedBytecode, f: &HLFunction, hot_reload: bool) -> Vec<usize> {
+    let Some(opt) = promotion_air(bc, f, hot_reload) else {
+        return Vec::new();
+    };
+    let ir = &opt.ir;
+    let cfg = air::v2::CfgInfo::build(ir);
+    let forest = air::v2::LoopForest::analyze(ir, &cfg);
+    let mut in_loop = std::collections::BTreeSet::new();
+    for lp in &forest.loops {
+        for b in &lp.blocks {
+            in_loop.insert(b.idx());
+        }
+    }
+    let mut looped = std::collections::BTreeSet::new();
+    let mut outside = std::collections::BTreeSet::new();
+    for (i, block) in ir.blocks.iter().enumerate() {
+        for instr in &block.instrs {
+            if let air::v2::ir::Instr::Call { fun, .. } = instr
+                && *fun != f.findex as usize
+            {
+                if in_loop.contains(&i) {
+                    looped.insert(*fun);
+                } else {
+                    outside.insert(*fun);
+                }
+            }
+        }
+    }
+    outside.difference(&looped).copied().collect()
+}
+
 /// Whether promoting this function needs the inliner to see bodies other than
 /// its own — the question that decides whether it compiles into a private
 /// module or the shared one.

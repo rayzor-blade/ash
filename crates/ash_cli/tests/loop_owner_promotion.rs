@@ -202,6 +202,40 @@ fn a_private_module_promotion_lowers_the_calls_of_its_loop() {
 /// With the ladder pinned to LLVM there is no Cranelift code to fall back on, so a function whose
 /// ceiling is low is compiled all the same. Declined, it stayed on the interpreter for the whole run.
 #[test]
+fn a_reentry_leaves_the_calls_outside_its_loops_as_calls() {
+    let run = |own_callees: &str| {
+        let mut command = Command::new(ash_cli_bin());
+        command
+            .args(["--jit-log"])
+            .arg(tests_dir().join("test_loop_callee.hl"))
+            .env("ASH_PROMOTE_MODULE", "1")
+            .env("ASH_TIER_LOG", "1")
+            .env("ASH_OWN_MODULE_CALLEES", own_callees);
+        let result = run_with_timeout(command, Duration::from_secs(120));
+        assert!(
+            !result.timed_out && result.output.status.success(),
+            "{}",
+            render_output(&result.output)
+        );
+        let stdout = String::from_utf8_lossy(&result.output.stdout).into_owned();
+        assert!(stdout.contains("done true"), "{stdout}");
+        String::from_utf8_lossy(&result.output.stderr).into_owned()
+    };
+    let left = |stderr: &str| {
+        stderr
+            .lines()
+            .any(|l| l.starts_with("[tier] entry of ") && l.contains("outside its loops"))
+    };
+    let with = run("1");
+    assert!(left(&with), "no entry left a callee as a call\n{with}");
+    let without = run("0");
+    assert!(
+        !left(&without),
+        "an entry left a callee with the switch off\n{without}"
+    );
+}
+
+#[test]
 fn a_function_with_a_low_ceiling_is_compiled_when_llvm_is_the_only_tier() {
     let mut command = Command::new(ash_cli_bin());
     command

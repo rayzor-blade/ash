@@ -1942,6 +1942,7 @@ impl<'ctx> JITModule<'ctx> {
             // Bounded as a promotion is: what is left stays a declaration,
             // which the trampolines below and the binding after the middle
             // end turn into slot calls or calls to installed code.
+            self.leave_cold_entry_callees(source.findex as usize);
             let budget = if own_callees::enabled() {
                 ENTRY_CALLEE_BODIES
             } else {

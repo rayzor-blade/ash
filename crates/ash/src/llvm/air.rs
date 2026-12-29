@@ -235,6 +235,27 @@ pub(crate) fn is_hot_callee(findex: usize) -> bool {
         .unwrap_or(false)
 }
 
+/// Functions lowered beside the loop that calls them, in the private module of a promotion.
+static LOWERED_CALLEES: std::sync::Mutex<Option<std::collections::HashSet<usize>>> =
+    std::sync::Mutex::new(None);
+
+/// Records that a promotion carries its own optimized copy of `findex`, so the loop that calls it
+/// no longer runs the version on the tier below.
+pub(crate) fn note_lowered_callee(findex: usize) {
+    if let Ok(mut set) = LOWERED_CALLEES.lock() {
+        set.get_or_insert_with(Default::default).insert(findex);
+    }
+}
+
+/// Whether some promotion lowered a copy of `findex` beside its loop.
+pub fn is_lowered_callee(findex: usize) -> bool {
+    LOWERED_CALLEES
+        .lock()
+        .ok()
+        .and_then(|set| set.as_ref().map(|s| s.contains(&findex)))
+        .unwrap_or(false)
+}
+
 /// What the optimising tier could win on a function, before spending a
 /// compile to find out.
 ///

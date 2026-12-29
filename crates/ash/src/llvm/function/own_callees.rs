@@ -109,6 +109,7 @@ impl<'ctx> JITModule<'ctx> {
                 eprintln!("[tier] lower findex={callee} (beside {root}, private module)");
             }
             total_ops += ops;
+            crate::llvm::air::note_lowered_callee(callee);
             decl.as_global_value()
                 .set_name(&format!("{modname}$callee{callee}"));
             decl.set_linkage(Linkage::Internal);

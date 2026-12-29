@@ -90,7 +90,14 @@ pub(crate) fn propose(ctx: &Arc<TieredSharedCtx>, findex: usize) {
             .expect("called_from_loop mutex poisoned")
             .insert(callee);
         ash_core::llvm::air::note_hot_callee(callee);
-        super::promotion_queue::submit(ctx, bound, callee, u32::MAX, true, Some(findex));
+        // The loop calls the copy its promotion carries. A standalone body
+        // only serves the other callers, so it waits behind work that a
+        // running loop is still blocked on.
+        if ash_core::llvm::air::is_lowered_callee(callee) {
+            super::promotion_queue::submit(ctx, bound, callee, u32::MAX, false, None);
+        } else {
+            super::promotion_queue::submit(ctx, bound, callee, u32::MAX, true, Some(findex));
+        }
         proposed += 1;
         if ctx.tier_log {
             eprintln!("[tier] callee proposes findex={callee} tier=llvm (loop of {findex})");

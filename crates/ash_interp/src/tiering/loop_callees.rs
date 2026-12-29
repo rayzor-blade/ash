@@ -6,32 +6,13 @@
 //! makes inside a loop are proposed for the top tier as well. Each runs at
 //! least once per iteration, so the loop's own heat is theirs, and no call
 //! site carries a counter.
-use super::{TierMode, TieredSharedCtx};
-use beadie::TieredBound;
+use super::{TierMode, TieredSharedCtx, bound_for};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 /// Callees proposed for one function, so a wide loop cannot flood the
 /// promoter.
 const PER_FUNCTION: usize = 8;
-
-/// The bead of `findex`, from the registry that holds it: the interpreter's,
-/// or the worker's for a function first reached from compiled code.
-pub(crate) fn bound_for(ctx: &TieredSharedCtx, findex: usize) -> Option<TieredBound> {
-    let interpreter = ctx
-        .hot_bounds
-        .lock()
-        .expect("hot_bounds mutex poisoned")
-        .get(&findex)
-        .cloned();
-    interpreter.or_else(|| {
-        ctx.worker_beads
-            .lock()
-            .expect("worker_beads mutex poisoned")
-            .get(&findex)
-            .cloned()
-    })
-}
 
 /// Whether `findex` has run on a lower tier: a function nothing has called
 /// holds a stub sentinel in its slot, and has no heat to inherit.

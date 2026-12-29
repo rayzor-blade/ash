@@ -28,6 +28,24 @@ pub(crate) fn direct_promotions() -> bool {
 pub(crate) fn no_callee_proposals() -> bool {
     env_flag!("ASH_TIER_NO_CALLEES")
 }
+
+/// The bead of `findex`, from the registry that holds it: the interpreter's,
+/// or the worker's for a function first reached from compiled code.
+pub(crate) fn bound_for(ctx: &TieredSharedCtx, findex: usize) -> Option<TieredBound> {
+    let interpreter = ctx
+        .hot_bounds
+        .lock()
+        .expect("hot_bounds mutex poisoned")
+        .get(&findex)
+        .cloned();
+    interpreter.or_else(|| {
+        ctx.worker_beads
+            .lock()
+            .expect("worker_beads mutex poisoned")
+            .get(&findex)
+            .cloned()
+    })
+}
 mod retier_order;
 
 #[cfg(feature = "llvm")]
@@ -1846,7 +1864,7 @@ unsafe extern "C" fn loops_hot(arg: usize, findex: usize) {
     {
         return;
     }
-    let Some(bound) = loop_callees::bound_for(&ctx, findex) else {
+    let Some(bound) = bound_for(&ctx, findex) else {
         return;
     };
     // The one proposal per function; a function that already has a top-tier

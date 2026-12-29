@@ -13,6 +13,21 @@ pub(crate) use call_ledger::CallLedger;
 pub use call_ledger::{CallRow, CallSummary};
 mod handoff;
 pub(crate) use handoff::pay_owed_promote;
+#[cfg(feature = "llvm")]
+mod loop_callees;
+mod promotion_queue;
+pub(crate) use promotion_queue::submit as submit_promotion;
+
+/// `ASH_TIER_DIRECT=1` hands every proposal to the promoter at once, in the
+/// order made. Safe to run with.
+pub(crate) fn direct_promotions() -> bool {
+    env_flag!("ASH_TIER_DIRECT")
+}
+
+/// `ASH_TIER_NO_CALLEES=1` stops a promoted loop proposing its calls. Safe to run with.
+pub(crate) fn no_callee_proposals() -> bool {
+    env_flag!("ASH_TIER_NO_CALLEES")
+}
 mod retier_order;
 
 #[cfg(feature = "llvm")]
@@ -737,6 +752,10 @@ pub(crate) struct TieredSharedCtx {
     pub(crate) loops_proposed: Mutex<HashSet<usize>>,
     /// Loop iterations in compiled code that count as one top-tier proposal.
     pub(crate) loop_threshold: u64,
+    /// Whether the program runs under hot reload.
+    pub(crate) hot_reload: bool,
+    /// The top-tier compiles ash has proposed and the promoter has not been given.
+    pub(crate) promotions: promotion_queue::PromotionQueue,
     /// The runtime's adapter. Weak: dropping it joins the broker threads, and
     /// a queued compile holds this context.
     pub(crate) adapter: std::sync::Weak<TieredAdapter>,
@@ -1350,6 +1369,11 @@ pub(crate) fn tiered_compile_tier(
         }
         code = std::ptr::null_mut();
     }
+    // The loop's calls get the chance the loop just had.
+    #[cfg(feature = "llvm")]
+    if tier == 1 && !code.is_null() {
+        loop_callees::propose(ctx, findex);
+    }
     if took.as_millis() >= 20 && (ctx.tier_log || env_flag!("ASH_TIER_LOG")) {
         // Name as well as id: a bare pthread_self cannot be read as "this ran
         // on the frame loop" without guessing, and a tier-1 compile landing on
@@ -1653,7 +1677,9 @@ pub(crate) fn compile_with_cranelift(
                         &tables.c_types,
                     )?
                 };
-                if ctx.mode == TierMode::Auto && !ctx.compiled_only {
+                // `ASH_TIER_NO_JIT_LOOPS=1` leaves `--mode jit` without the hook. Safe to run with.
+                let jit_loops = !(ctx.compiled_only && env_flag!("ASH_TIER_NO_JIT_LOOPS"));
+                if ctx.mode == TierMode::Auto && jit_loops {
                     // Weak, so the leaked word never keeps the context alive.
                     let weak = Arc::downgrade(ctx);
                     cl_ctx.set_loop_hot(
@@ -1820,20 +1846,11 @@ unsafe extern "C" fn loops_hot(arg: usize, findex: usize) {
     {
         return;
     }
-    let Some(bound) = ctx
-        .hot_bounds
-        .lock()
-        .expect("hot_bounds mutex poisoned")
-        .get(&findex)
-        .cloned()
-    else {
-        return;
-    };
-    let Some(adapter) = ctx.adapter.upgrade() else {
+    let Some(bound) = loop_callees::bound_for(&ctx, findex) else {
         return;
     };
     // The one proposal per function; a function that already has a top-tier
-    // promote queued or installed is refused by the adapter below.
+    // promote queued or installed is refused by the adapter later.
     if !ctx
         .loops_proposed
         .lock()
@@ -1842,11 +1859,8 @@ unsafe extern "C" fn loops_hot(arg: usize, findex: usize) {
     {
         return;
     }
-    let promote_ctx = Arc::clone(&ctx);
-    let submitted = adapter.force_promote(&bound, 1, move |b| {
-        tiered_compile_tier(&promote_ctx, 1, findex, b, true, u32::MAX)
-    });
-    if submitted && ctx.tier_log {
+    promotion_queue::submit(&ctx, bound, findex, u32::MAX, true);
+    if ctx.tier_log {
         eprintln!("[tier] loops propose findex={findex} tier=llvm");
     }
 }
@@ -1856,7 +1870,7 @@ unsafe extern "C" fn loops_hot(arg: usize, findex: usize) {
 /// the promotion broker took the job.
 pub(crate) fn queue_llvm_promotion(
     ctx: &Arc<TieredSharedCtx>,
-    adapter: &TieredAdapter,
+    _adapter: &TieredAdapter,
     bound: &TieredBound,
     findex: usize,
 ) -> Option<bool> {
@@ -1876,10 +1890,8 @@ pub(crate) fn queue_llvm_promotion(
     if baseline_is_llvm || !has_retier_site {
         return None;
     }
-    let promote_ctx = Arc::clone(ctx);
-    Some(adapter.force_promote(bound, 1, move |promote_bead| {
-        tiered_compile_tier(&promote_ctx, 1, findex, promote_bead, true, u32::MAX)
-    }))
+    promotion_queue::submit(ctx, bound.clone(), findex, u32::MAX, false);
+    Some(true)
 }
 
 /// Resolve one cold worker-lane call without touching `HLInterpreter`.
@@ -2589,6 +2601,9 @@ pub(crate) fn compile_with_llvm(
         }
     };
     take_reloaded_module(ctx, &mut guard);
+    let waited = t0.elapsed();
+    // Time spent in each stage of this compile, for the tier log.
+    let mut stage = [std::time::Duration::ZERO; 3];
     // Every promotion serialises on this one mutex and holds it for the whole
     // compile — ~500ms on this machine. Checking the abandon flag only before
     // the lock is useless: by the time the program ends, the chases are
@@ -2695,7 +2710,9 @@ pub(crate) fn compile_with_llvm(
         // the frame waited 43ms for the whole promote when the entry alone
         // was ready at ~15ms, and it ran the middle tier for every one of
         // those iterations.
+        let entries_began = std::time::Instant::now();
         let published = publish_retier_entries(ctx, module, findex);
+        stage[0] = entries_began.elapsed();
         // The exit just published is what the running frame leaves through.
         // Everything below serves frames that do not exist yet -- a second
         // interpreter activation reaching the header, a future call -- and a
@@ -2721,6 +2738,7 @@ pub(crate) fn compile_with_llvm(
         {
             return Ok(None);
         }
+        let osr_began = std::time::Instant::now();
         if let Some((sites, optimized, cfg)) = osr_plan.as_ref() {
             let mut entries: Vec<OsrEntry> = Vec::new();
             for &pc in sites.iter() {
@@ -2756,7 +2774,11 @@ pub(crate) fn compile_with_llvm(
                     .insert(findex, entries);
             }
         }
-        module.promote_function_strict(findex).map(Some)
+        stage[1] = osr_began.elapsed();
+        let promote_began = std::time::Instant::now();
+        let promoted = module.promote_function_strict(findex).map(Some);
+        stage[2] = promote_began.elapsed();
+        promoted
     }));
     crate::native_recovery::disarm_tiered_recovery();
     let result: std::result::Result<Option<CompiledFunctionMeta>, String> = match compile_result {
@@ -2794,6 +2816,13 @@ pub(crate) fn compile_with_llvm(
             // (LLVM code registers itself with the profiler in
             // install_function_address, which every promotion passes through.)
             if ctx.tier_log {
+                eprintln!(
+                    "[tier] phases findex={findex} wait={:.1}ms entries={:.1}ms osr={:.1}ms promote={:.1}ms",
+                    waited.as_secs_f64() * 1e3,
+                    stage[0].as_secs_f64() * 1e3,
+                    stage[1].as_secs_f64() * 1e3,
+                    stage[2].as_secs_f64() * 1e3,
+                );
                 eprintln!(
                     "[tier] install findex={findex} name={} tier=llvm addr={:#x} in {:.2}ms t={:.1}ms",
                     ash_core::profile::static_name(findex as u32).unwrap_or("?"),

@@ -599,6 +599,12 @@ impl<'ctx> JITModule<'ctx> {
         Ok(())
     }
 
+    /// Whether `ASH_TIER_LOG` asks for each body lowered beside a promotion.
+    fn bundle_log() -> bool {
+        static LOG: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *LOG.get_or_init(|| std::env::var_os("ASH_TIER_LOG").is_some())
+    }
+
     /// Lower queued bodies, at most `budget` of them new, and return what is
     /// still queued. `strict` stops at the first body that fails to lower or
     /// verify; otherwise a failed body is left to the tier below.
@@ -614,6 +620,12 @@ impl<'ctx> JITModule<'ctx> {
                     break;
                 }
                 budget -= 1;
+                if Self::bundle_log() {
+                    eprintln!(
+                        "[tier] lower findex={index} name={}",
+                        crate::profile::static_name(index as u32).unwrap_or("?")
+                    );
+                }
             }
             let compiled = self.compile_function(index);
             if !strict {

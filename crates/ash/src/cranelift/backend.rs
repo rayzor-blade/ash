@@ -761,6 +761,19 @@ impl CraneliftTierContext {
             .or_insert_with(|| Box::into_raw(Box::new(0u64)) as usize)
     }
 
+    /// Iterations the compiled outermost loops of `findex` have counted since
+    /// the counter last reset, or `None` if no compiled code of it counts.
+    pub fn loop_iterations(&self, findex: usize) -> Option<u64> {
+        let addr = *self
+            .loop_counters
+            .lock()
+            .expect("loop counters mutex poisoned")
+            .get(&findex)?;
+        // SAFETY: a counter is a leaked box that is never freed. The compiled
+        // code writes it without synchronisation, so this is a hint.
+        Some(unsafe { std::ptr::read_volatile(addr as *const u64) })
+    }
+
     /// The bytecode this context was built over. An error for a context built
     /// by [`Self::for_module`], which has none.
     pub fn bytecode(&self) -> Result<&DecodedBytecode> {

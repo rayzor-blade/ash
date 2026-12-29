@@ -91,6 +91,63 @@ fn pass_options() -> AirPassOptions {
     o
 }
 
+/// The optimized AIR the LLVM tier lowers for `f`.
+///
+/// The same key `prepare_llvm` will ask under, because it is the same
+/// question about the same body. Asking `optimized` here instead meant
+/// asking the cache under `CalleeView::All` while handing it a
+/// module with the callees hidden: on a miss that stores a body lowered
+/// WITHOUT the inliner under the key every other consumer -- the
+/// interpreter, the Cranelift tier, the OSR sites -- reads for the body
+/// lowered WITH it, and whichever caller reached the findex first decided
+/// for all of them. Only reachable under --hot-reload, which is the one
+/// configuration that uses a restricted callee view.
+fn promotion_air(
+    bc: &DecodedBytecode,
+    f: &HLFunction,
+    hot_reload: bool,
+) -> Option<std::sync::Arc<air_pipeline::Optimized>> {
+    let callees = if hot_reload {
+        CalleeView::ReloadStable
+    } else {
+        CalleeView::All
+    };
+    let m = AshModule::new(bc).with_callees(callees);
+    let cfg = air_pipeline::AirConfigKey {
+        level: level(),
+        fma: pass_options().fma,
+        callees,
+    };
+    air_pipeline::optimized_with_config(&m, f, cfg).ok()
+}
+
+/// Direct callees that the optimized body of `f` still calls from inside a
+/// loop: the calls the inliner left, on the path that repeats.
+///
+/// A function the tier promotes for its loop runs these once per iteration at
+/// least, so they are as hot as the loop is. Ascending, without `f` itself.
+pub fn loop_callees(bc: &DecodedBytecode, f: &HLFunction, hot_reload: bool) -> Vec<usize> {
+    let Some(opt) = promotion_air(bc, f, hot_reload) else {
+        return Vec::new();
+    };
+    let ir = &opt.ir;
+    let cfg = air::v2::CfgInfo::build(ir);
+    let forest = air::v2::LoopForest::analyze(ir, &cfg);
+    let mut found = std::collections::BTreeSet::new();
+    for lp in &forest.loops {
+        for b in &lp.blocks {
+            for instr in &ir.blocks[b.idx()].instrs {
+                if let air::v2::ir::Instr::Call { fun, .. } = instr
+                    && *fun != f.findex as usize
+                {
+                    found.insert(*fun);
+                }
+            }
+        }
+    }
+    found.into_iter().collect()
+}
+
 /// Whether promoting this function needs the inliner to see bodies other than
 /// its own — the question that decides whether it compiles into a private
 /// module or the shared one.
@@ -128,30 +185,9 @@ pub(crate) fn promotion_wants_full_module(
     f: &HLFunction,
     hot_reload: bool,
 ) -> bool {
-    // The same key `prepare_llvm` will ask under, because it is the same
-    // question about the same body. Asking `optimized` here instead meant
-    // asking the cache under `CalleeView::All` while handing it a
-    // module with the callees hidden: on a miss that stores a body lowered
-    // WITHOUT the inliner under the key every other consumer -- the
-    // interpreter, the Cranelift tier, the OSR sites -- reads for the body
-    // lowered WITH it, and whichever caller reached the findex first decided
-    // for all of them. Only reachable under --hot-reload, which is the one
-    // configuration that uses a restricted callee view.
-    let level = level();
-    let callees = if hot_reload {
-        CalleeView::ReloadStable
-    } else {
-        CalleeView::All
-    };
-    let m = AshModule::new(bc).with_callees(callees);
-    let cfg = air_pipeline::AirConfigKey {
-        level,
-        fma: pass_options().fma,
-        callees,
-    };
     // Undecidable means take the safe side: the shared module is what the
     // promote path did before this choice existed.
-    let Ok(opt) = air_pipeline::optimized_with_config(&m, f, cfg) else {
+    let Some(opt) = promotion_air(bc, f, hot_reload) else {
         return true;
     };
     let ir = &opt.ir;

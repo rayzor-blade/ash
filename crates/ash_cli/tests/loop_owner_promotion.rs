@@ -92,3 +92,64 @@ fn a_function_with_probed_loops_called_from_compiled_code_is_promoted_by_its_loo
         "the kernel never reached the top tier\n{stderr}"
     );
 }
+
+/// `--mode jit` runs nothing in the interpreter, so no call is ever counted
+/// and a function's loops are all it has. They take it to the top tier, even
+/// a loop with another inside it, which has no re-tier exit to do it.
+#[test]
+fn a_function_with_nested_loops_is_promoted_in_jit_mode() {
+    let mut command = Command::new(ash_cli_bin());
+    command
+        .args(["--mode", "jit", "--jit-log"])
+        .arg(tests_dir().join("test_loop_callee.hl"));
+    let result = run_with_timeout(command, Duration::from_secs(120));
+    assert!(
+        !result.timed_out && result.output.status.success(),
+        "{}",
+        render_output(&result.output)
+    );
+    let stdout = String::from_utf8_lossy(&result.output.stdout);
+    assert!(stdout.contains("done true"), "{stdout}");
+    let stderr = String::from_utf8_lossy(&result.output.stderr);
+    assert!(
+        stderr.lines().any(|l| l.starts_with("[tier] install ")
+            && l.contains("TestLoopCallee.kernel ")
+            && l.contains("tier=llvm")),
+        "the kernel never reached the top tier\n{stderr}"
+    );
+}
+
+/// A call inside a promoted loop runs once per iteration at least, and nothing
+/// counts it once its caller is compiled. It is proposed for the top tier when
+/// the loop's function lands there. `TestLoopCallee.hx` is the source of the
+/// fixture.
+#[test]
+fn a_function_called_in_a_promoted_loop_is_promoted_with_it() {
+    let mut command = Command::new(ash_cli_bin());
+    command
+        .arg("--jit-log")
+        .arg(tests_dir().join("test_loop_callee.hl"));
+    let result = run_with_timeout(command, Duration::from_secs(120));
+    assert!(
+        !result.timed_out && result.output.status.success(),
+        "{}",
+        render_output(&result.output)
+    );
+    let stdout = String::from_utf8_lossy(&result.output.stdout);
+    assert!(stdout.contains("done true"), "{stdout}");
+    let stderr = String::from_utf8_lossy(&result.output.stderr);
+    for name in ["TestLoopCallee.kernel ", "TestLoopCallee.shape "] {
+        assert!(
+            stderr.lines().any(|l| l.starts_with("[tier] install ")
+                && l.contains(name)
+                && l.contains("tier=llvm")),
+            "{name}never reached the top tier\n{stderr}"
+        );
+    }
+    assert!(
+        stderr
+            .lines()
+            .any(|l| l.starts_with("[tier] callee proposes ")),
+        "the loop proposed none of its calls\n{stderr}"
+    );
+}

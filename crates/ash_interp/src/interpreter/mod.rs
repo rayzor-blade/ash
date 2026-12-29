@@ -1406,6 +1406,8 @@ impl HLInterpreter {
             worker_beads: Mutex::new(HashMap::new()),
             hot_bounds: Mutex::new(HashMap::new()),
             loops_proposed: Mutex::new(HashSet::new()),
+            hot_reload: config.hot_reload,
+            promotions: Default::default(),
             // Loop iterations before a function is proposed for the top tier.
             // ASH_LOOP_THRESHOLD overrides the configured value; safe at any value.
             loop_threshold: std::env::var("ASH_LOOP_THRESHOLD")
@@ -4730,12 +4732,9 @@ impl HLInterpreter {
         let Some(bound) = t.beads.get(findex).and_then(|b| b.as_ref()) else {
             return;
         };
-        let ctx = Arc::clone(&t.shared_ctx);
         let calls = t.calls.get(findex).copied().unwrap_or(0);
-        let submitted = t.adapter.force_promote(bound, 1, move |b| {
-            tiered_compile_tier(&ctx, 1, findex, b, true, calls)
-        });
-        if submitted && t.shared_ctx.tier_log {
+        crate::tiering::submit_promotion(&t.shared_ctx, bound.clone(), findex, calls, false);
+        if t.shared_ctx.tier_log {
             eprintln!("[tier] {reason} proposes findex={findex} tier=llvm");
         }
     }

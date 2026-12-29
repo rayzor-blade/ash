@@ -36,17 +36,17 @@ struct Map {
 
 /// Whether a map may hold its `Int` values unboxed. A 32-bit word in a scanned slot can look
 /// like a heap address there, so only 64-bit targets do.
-const RAW_VALUES: bool = cfg!(target_pointer_width = "64");
+pub(super) const RAW_VALUES: bool = cfg!(target_pointer_width = "64");
 
-fn raw_word(v: i32) -> *mut hl::vdynamic {
+pub(super) fn raw_word(v: i32) -> *mut hl::vdynamic {
     v as u32 as usize as *mut hl::vdynamic
 }
 
-fn raw_value(word: *mut hl::vdynamic) -> i32 {
+pub(super) fn raw_value(word: *mut hl::vdynamic) -> i32 {
     word as usize as u32 as i32
 }
 
-unsafe fn box_int(mut v: i32) -> *mut hl::vdynamic {
+pub(super) unsafe fn box_int(mut v: i32) -> *mut hl::vdynamic {
     unsafe {
         crate::cast::hlp_make_dyn(
             &raw mut v as *mut std::os::raw::c_void,
@@ -56,7 +56,7 @@ unsafe fn box_int(mut v: i32) -> *mut hl::vdynamic {
 }
 
 /// The integer in a box of kind `Int`; `None` for null and for every other box.
-unsafe fn int_in(value: *mut hl::vdynamic) -> Option<i32> {
+pub(super) unsafe fn int_in(value: *mut hl::vdynamic) -> Option<i32> {
     unsafe {
         (!value.is_null() && (*(*value).t).kind == hl::hl_type_kind_HI32).then(|| (*value).v.i)
     }

@@ -114,6 +114,8 @@ struct RootedMap {
     /// Box<SlotIndex<K>> on the malloc heap. Deliberately holds no GC pointer;
     /// the tracer bounds-checks this word and ignores it.
     index: *mut c_void,
+    /// Int maps only: the slots hold the `Int` values themselves, as 32-bit words, not boxes.
+    raw: bool,
 }
 
 /// Slot bookkeeping, kept off the GC heap.
@@ -238,6 +240,44 @@ type IntIndex = SlotIndex<i32>;
 pub unsafe extern "C" fn hlp_hialloc() -> *mut c_void {
     unsafe { rooted_alloc::<i32>() }
 }
+/// Stores `word` in `slot`; a raw map holds no pointer there, so it needs no barrier.
+unsafe fn store_slot(rm: *mut RootedMap, slot: usize, word: *mut hl::vdynamic) {
+    unsafe {
+        let at = (*rm).slots.add(slot);
+        *at = word;
+        if !(*rm).raw {
+            crate::gc::write_barrier(at as usize);
+        }
+    }
+}
+
+/// `set` with the value as the map holds it: a box, or an integer when the map is raw.
+unsafe fn hiset_word(rm: *mut RootedMap, idx: &mut IntIndex, key: i32, word: *mut hl::vdynamic) {
+    unsafe {
+        if let Some(&slot) = idx.slot_of.get(&key) {
+            store_slot(rm, slot, word);
+            return;
+        }
+        if let Some(slot) = slot_claim(rm, idx, 1) {
+            store_slot(rm, slot, word);
+            idx.slot_of.insert(key, slot);
+        }
+    }
+}
+
+/// Gives every value of a raw map its box, the form every other reader expects.
+#[cold]
+unsafe fn demote_ints(rm: *mut RootedMap, idx: &IntIndex) {
+    unsafe {
+        for &slot in idx.slot_of.values() {
+            let at = (*rm).slots.add(slot);
+            *at = bytes::box_int(bytes::raw_value(*at));
+            crate::gc::write_barrier(at as usize);
+        }
+        (*rm).raw = false;
+    }
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hlp_hiset(m: *mut c_void, key: i32, value: *mut hl::vdynamic) {
     unsafe {
@@ -246,16 +286,33 @@ pub unsafe extern "C" fn hlp_hiset(m: *mut c_void, key: i32, value: *mut hl::vdy
         }
         let rm = m as *mut RootedMap;
         let idx = &mut *((*rm).index as *mut IntIndex);
-        if let Some(&slot) = idx.slot_of.get(&key) {
-            *(*rm).slots.add(slot) = value;
-            crate::gc::write_barrier((*rm).slots.add(slot) as usize);
+        if (*rm).raw {
+            match bytes::int_in(value) {
+                Some(v) => return hiset_word(rm, idx, key, bytes::raw_word(v)),
+                None => demote_ints(rm, idx),
+            }
+        }
+        hiset_word(rm, idx, key, value)
+    }
+}
+
+/// `hiset` of an `Int`, which a map with no entries keeps unboxed. Only compiled Haxe that knows
+/// its map holds `Int` calls this.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hlp_hiset_i32(m: *mut c_void, key: i32, value: i32) {
+    unsafe {
+        if m.is_null() {
             return;
         }
-        if let Some(slot) = slot_claim(rm, idx, 1) {
-            *(*rm).slots.add(slot) = value;
-            crate::gc::write_barrier((*rm).slots.add(slot) as usize);
-            idx.slot_of.insert(key, slot);
+        let rm = m as *mut RootedMap;
+        let idx = &mut *((*rm).index as *mut IntIndex);
+        if !(*rm).raw {
+            if !bytes::RAW_VALUES || !idx.slot_of.is_empty() {
+                return hiset_word(rm, idx, key, bytes::box_int(value));
+            }
+            (*rm).raw = true;
         }
+        hiset_word(rm, idx, key, bytes::raw_word(value))
     }
 }
 #[unsafe(no_mangle)]
@@ -277,9 +334,40 @@ pub unsafe extern "C" fn hlp_higet(m: *mut c_void, key: i32) -> *mut hl::vdynami
         }
         let rm = m as *const RootedMap;
         match (*((*rm).index as *const IntIndex)).slot_of.get(&key) {
+            Some(&slot) if (*rm).raw => bytes::box_int(bytes::raw_value(*(*rm).slots.add(slot))),
             Some(&slot) => *(*rm).slots.add(slot),
             None => ptr::null_mut(),
         }
+    }
+}
+
+/// `higet` of a map of `Int`, with the integer written to `out`. A key that is absent and a key
+/// that holds null are the same answer, as they are for `higet`. Only compiled Haxe that knows
+/// its map holds `Int` calls this.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hlp_higet_i32(m: *mut c_void, key: i32, out: *mut i32) -> bool {
+    unsafe {
+        if m.is_null() {
+            return false;
+        }
+        let rm = m as *const RootedMap;
+        let Some(&slot) = (*((*rm).index as *const IntIndex)).slot_of.get(&key) else {
+            return false;
+        };
+        let v = *(*rm).slots.add(slot);
+        if (*rm).raw {
+            *out = bytes::raw_value(v);
+            return true;
+        }
+        if v.is_null() {
+            return false;
+        }
+        *out = if (*(*v).t).kind == hl::hl_type_kind_HI32 {
+            (*v).v.i
+        } else {
+            crate::cast::hlp_dyn_toint(v)
+        };
+        true
     }
 }
 #[unsafe(no_mangle)]
@@ -326,7 +414,13 @@ pub unsafe extern "C" fn hlp_hivalues(m: *mut c_void) -> *mut hl::varray {
         let idx = &*((*rm).index as *const IntIndex);
         let arr = crate::array::hlp_alloc_array(crate::types::hlt_dyn(), idx.slot_of.len() as i32);
         for (i, &slot) in idx.slot_of.values().enumerate() {
-            *(crate::types::hl_aptr::<*mut hl::vdynamic>(arr)).add(i) = *(*rm).slots.add(slot);
+            let at = (crate::types::hl_aptr::<*mut hl::vdynamic>(arr)).add(i);
+            if (*rm).raw {
+                *at = bytes::box_int(bytes::raw_value(*(*rm).slots.add(slot)));
+                crate::gc::write_barrier(at as usize);
+            } else {
+                *at = *(*rm).slots.add(slot);
+            }
         }
         arr
     }
@@ -345,6 +439,7 @@ pub unsafe extern "C" fn hlp_hiclear(m: *mut c_void) {
         idx.slot_of.clear();
         idx.free.clear();
         idx.high = 0;
+        (*rm).raw = false;
     }
 }
 #[unsafe(no_mangle)]
@@ -1053,6 +1148,9 @@ mod hi64_tests {
 
 #[cfg(test)]
 mod hb_tests;
+
+#[cfg(test)]
+mod hi_tests;
 
 #[cfg(test)]
 mod bytes_diff_tests;

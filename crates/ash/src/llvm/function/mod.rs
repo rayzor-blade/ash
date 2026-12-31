@@ -920,14 +920,24 @@ impl<'ctx> JITModule<'ctx> {
         // a raw-opcode scan cannot do once AIR V2 inlines a callee.
         self.create_constant_pool_globals_for(findex);
 
+        // Wall time of the root, its callee copies and the trampolines, for
+        // the `[tier] promote-split` line.
+        let mut lap_ms = [0.0f64; 3];
         let built: Result<()> = (|| {
+            let t = std::time::Instant::now();
             self.compile_function(findex)?;
+            lap_ms[0] = t.elapsed().as_secs_f64() * 1e3;
             // The calls its loops still make get copies here for the inliner
             // (`lower_loop_callees`). Every other callee stays a declaration,
             // bound below to the address the host already holds.
+            let t = std::time::Instant::now();
             self.lower_loop_callees(findex, &modname)?;
+            lap_ms[1] = t.elapsed().as_secs_f64() * 1e3;
             self.pending_compilations.clear();
-            self.define_table_trampolines()
+            let t = std::time::Instant::now();
+            let trampolines = self.define_table_trampolines();
+            lap_ms[2] = t.elapsed().as_secs_f64() * 1e3;
+            trampolines
         })();
 
         self.builder.clear_insertion_position();
@@ -968,6 +978,7 @@ impl<'ctx> JITModule<'ctx> {
         // Before the middle end, which may strip a declaration the values
         // in `promo_funcs` still point at.
         let promo_symbols = self.bytecode_symbols(&promo_funcs);
+        let mut middle_end_ms = 0.0f64;
         {
             let _phase = crate::profile::scope("llvm middle-end (promote)");
             // The module holds this promotion and nothing else, so there is
@@ -982,7 +993,8 @@ impl<'ctx> JITModule<'ctx> {
             crate::profile::count("middle-end functions in module", n as u64);
             let me_t0 = std::time::Instant::now();
             let me_result = super::module::run_middle_end(&promo_module);
-            report_slow_promote(findex, "own", n, me_t0.elapsed().as_secs_f64() * 1e3);
+            middle_end_ms = me_t0.elapsed().as_secs_f64() * 1e3;
+            report_slow_promote(findex, "own", n, middle_end_ms);
             me_result?;
             if std::env::var_os("ASH_MIDDLE_END_LOG").is_some() {
                 let globals = promo_module.get_globals().count();
@@ -1018,6 +1030,7 @@ impl<'ctx> JITModule<'ctx> {
         self.execution_engine
             .add_module(&promo_module)
             .map_err(|()| anyhow!("promote module {modname} rejected by the engine"))?;
+        let codegen_t0 = std::time::Instant::now();
         let addr = {
             let _phase = crate::profile::scope("mcjit codegen");
             self.execution_engine
@@ -1026,6 +1039,16 @@ impl<'ctx> JITModule<'ctx> {
         };
         if addr == 0 {
             return Err(anyhow!("promote module {modname}: zero address"));
+        }
+        if std::env::var_os("ASH_TIER_LOG").is_some() {
+            eprintln!(
+                "[tier] promote-split findex={findex} root={:.1}ms copies={:.1}ms trampolines={:.1}ms middle_end={:.1}ms codegen={:.1}ms",
+                lap_ms[0],
+                lap_ms[1],
+                lap_ms[2],
+                middle_end_ms,
+                codegen_t0.elapsed().as_secs_f64() * 1e3
+            );
         }
         // Every body in the module, under ITS OWN findex. This used to label
         // each inlined callee body with the promoted function's findex, which

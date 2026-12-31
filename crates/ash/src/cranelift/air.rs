@@ -297,7 +297,8 @@ pub(super) fn retier_state_for(
         .or_default();
     let mut exits = HashMap::new();
     for h in plan.entry_headers {
-        if !retier_worth_polling(&forest, h) && own_header != Some(h) {
+        let polled_by_calls = retier_worth_polling(&forest, h);
+        if !polled_by_calls && own_header != Some(h) {
             // A straight-line entry has no loop to name.
             if log && forest.loops.iter().any(|l| l.header.0 == h) {
                 eprintln!("[retier] findex={findex} header={h}: no exit, not an un-nested leaf loop");
@@ -339,6 +340,9 @@ pub(super) fn retier_state_for(
                 }
             }
         };
+        if polled_by_calls {
+            site.mark_polled_by_calls();
+        }
         exits.insert(h, site);
     }
     exits
@@ -605,6 +609,75 @@ pub fn gate_report(bc: &DecodedBytecode, level: AirOptLevel, opts: &AirPassOptio
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::air_pipeline::Optimized;
+
+    fn optimized(ops: &[air::opcodes::Opcode], regs: usize) -> std::sync::Arc<Optimized> {
+        let types = vec![air::v2::ir::TypeRef(0); regs];
+        let ir = air::v2::lower::lower(ops, &types).unwrap();
+        let ser = air::v2::serialize::serialize(&ir).unwrap();
+        std::sync::Arc::new(Optimized {
+            ir,
+            ser: ser.into(),
+        })
+    }
+
+    /// The whole-function body polls only an un-nested outermost loop, so only that exit is
+    /// reachable by a new call; the exit of a nested loop belongs to the OSR entry rooted at it.
+    #[test]
+    fn only_an_unnested_loop_is_marked_as_polled_by_calls() {
+        use air::opcodes::{Opcode, RefInt, Reg};
+        let int = |dst, n| Opcode::Int {
+            dst: Reg(dst),
+            ptr: RefInt(n),
+        };
+        let single = optimized(
+            &[
+                int(0, 0),
+                int(1, 1),
+                Opcode::Incr { dst: Reg(0) },
+                Opcode::JSLt {
+                    a: Reg(0),
+                    b: Reg(1),
+                    offset: -2,
+                },
+                Opcode::Ret { ret: Reg(0) },
+            ],
+            2,
+        );
+        let sites = retier_state_for(9001, 9001, &single, 0, None);
+        assert_eq!(sites.len(), 1);
+        assert!(sites.values().all(|s| s.polled_by_calls()));
+
+        let nested = optimized(
+            &[
+                int(0, 0),
+                int(1, 1),
+                int(2, 2),
+                Opcode::Incr { dst: Reg(2) },
+                Opcode::JSLt {
+                    a: Reg(2),
+                    b: Reg(1),
+                    offset: -2,
+                },
+                Opcode::Incr { dst: Reg(0) },
+                Opcode::JSLt {
+                    a: Reg(0),
+                    b: Reg(1),
+                    offset: -5,
+                },
+                Opcode::Ret { ret: Reg(0) },
+            ],
+            3,
+        );
+        assert!(retier_state_for(9002, 9002, &nested, 0, None).is_empty());
+        let headers = crate::osr::analyze(&nested.ir).entry_headers;
+        assert!(headers.len() >= 2, "{headers:?}");
+        for h in headers {
+            let sites = retier_state_for(9002, 9002, &nested, 0, Some(h));
+            assert_eq!(sites.len(), 1);
+            assert!(sites.values().all(|s| !s.polled_by_calls()), "header {h}");
+        }
+    }
 
     /// Only the exact spelling turns the pipeline on, and anything else is
     /// reported rather than quietly treated as off — a tier that optimized

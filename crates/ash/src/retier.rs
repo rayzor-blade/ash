@@ -5,7 +5,7 @@
 //! retain that version; neither reconstructs identities from register numbers.
 use std::collections::BTreeSet;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use air::v2::ir::{BlockId, CellId, TypeRef, ValueId};
 use air::v2::{CfgInfo, liveness::Liveness};
@@ -96,6 +96,10 @@ impl Layout {
 pub struct Site {
     pub layout: Arc<Layout>,
     target: AtomicU64,
+    /// Whether the whole-function body polls this site, so that a new call
+    /// reaches the exit. Otherwise only a frame running in an OSR entry
+    /// rooted at the header does.
+    polled_by_calls: AtomicBool,
     /// The runtime's fiber poll epoch, bumped by `publish` so a loop that
     /// checks this site only from its fiber poll's cold edge takes that edge
     /// once. Zero when the runtime has no epoch; the exit then polls the
@@ -108,8 +112,15 @@ impl Site {
         Self {
             layout: Arc::new(layout),
             target: AtomicU64::new(0),
+            polled_by_calls: AtomicBool::new(false),
             poll_epoch,
         }
+    }
+    pub fn mark_polled_by_calls(&self) {
+        self.polled_by_calls.store(true, Ordering::Release);
+    }
+    pub fn polled_by_calls(&self) -> bool {
+        self.polled_by_calls.load(Ordering::Acquire)
     }
     pub fn folds_into_fiber_poll(&self) -> bool {
         self.poll_epoch != 0

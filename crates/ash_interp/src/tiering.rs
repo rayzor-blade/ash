@@ -1130,6 +1130,19 @@ fn entered_again(ctx: &TieredSharedCtx, findex: usize) -> bool {
             .contains(&findex)
 }
 
+/// Whether a function's re-tier exits are limited to the ones a new call can reach.
+///
+/// A function entered once is a loop owner: the frame running now is in an OSR entry, and that
+/// frame is the one an exit serves, so every exit is built. One entered again has had its
+/// whole-function body installed, and a header that body does not poll (a nested loop) is
+/// reachable only from an OSR entry that no later call enters, so the exit is not built.
+/// `ASH_RETIER_EXITS=all` builds every exit; safe to run with.
+#[cfg(feature = "llvm")]
+fn exits_reachable_only(calls: u32) -> bool {
+    static ALL: OnceLock<bool> = OnceLock::new();
+    calls > 1 && !*ALL.get_or_init(|| std::env::var("ASH_RETIER_EXITS").is_ok_and(|v| v == "all"))
+}
+
 /// Whether more than one call site in the program names `findex`: a function
 /// that can be entered again after its first activation, even when nothing has
 /// yet been seen to enter it twice. The counts are taken once, from the
@@ -2464,11 +2477,13 @@ pub(crate) fn osr_plan_for(
 }
 
 #[cfg(feature = "llvm")]
-/// Returns how many exits were published by this call.
+/// Returns how many exits were published by this call. With `reachable_only`, an exit that only
+/// a frame in an OSR entry polls is left unbuilt.
 fn publish_retier_entries(
     ctx: &TieredSharedCtx,
     module: &mut JITModule<'_>,
     findex: usize,
+    reachable_only: bool,
 ) -> usize {
     let program = ctx.bytecode();
     let mut published = 0;
@@ -2501,6 +2516,15 @@ fn publish_retier_entries(
         if site.target() != 0 {
             continue;
         }
+        if reachable_only && !site.polled_by_calls() {
+            if osr_logging() {
+                eprintln!(
+                    "[retier] skipping exit layout={} findex={findex} pc={}: only an OSR entry polls it",
+                    site.layout.id, site.layout.pc
+                );
+            }
+            continue;
+        }
         let layout = &site.layout;
         let compiled = module
             .compile_retier_entry(layout)
@@ -2524,7 +2548,7 @@ fn publish_retier_entries(
 }
 
 #[cfg(feature = "llvm")]
-pub(crate) fn produce_osr_entries(ctx: &TieredSharedCtx, findex: usize) {
+pub(crate) fn produce_osr_entries(ctx: &TieredSharedCtx, findex: usize, reachable_only: bool) {
     let generation = ctx.reload_generation();
     let Some((sites, optimized, cfg)) = osr_plan_for(ctx, findex) else {
         return;
@@ -2554,7 +2578,7 @@ pub(crate) fn produce_osr_entries(ctx: &TieredSharedCtx, findex: usize) {
     if ctx.reload_generation() != generation {
         return;
     }
-    let _ = publish_retier_entries(ctx, &mut module.0, findex);
+    let _ = publish_retier_entries(ctx, &mut module.0, findex, reachable_only);
     drop(guard);
     if entries.is_empty() {
         return;
@@ -2731,7 +2755,8 @@ pub(crate) fn compile_with_llvm(
         // was ready at ~15ms, and it ran the middle tier for every one of
         // those iterations.
         let entries_began = std::time::Instant::now();
-        let published = publish_retier_entries(ctx, module, findex);
+        let reachable_only = exits_reachable_only(calls);
+        let published = publish_retier_entries(ctx, module, findex, reachable_only);
         stage[0] = entries_began.elapsed();
         // The exit just published is what the running frame leaves through.
         // Everything below serves frames that do not exist yet -- a second
@@ -2831,7 +2856,7 @@ pub(crate) fn compile_with_llvm(
             // Headers probed only after the early build, or one that
             // declined: the standalone producer covers whatever is left.
             if !ctx.compiled_only {
-                produce_osr_entries(ctx, findex);
+                produce_osr_entries(ctx, findex, exits_reachable_only(calls));
             }
             // (LLVM code registers itself with the profiler in
             // install_function_address, which every promotion passes through.)

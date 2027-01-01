@@ -1,34 +1,48 @@
 //! The table behind the BytesMap natives (`hlp_hb*`, exported from `maps.rs`) and `StringMap`.
 //!
 //! A chained hash table with HashLink's cell counts, growth steps and chain order, so keys come
-//! back in the order HashLink returns them. Each entry keeps its hash, chain link, key and value
+//! back in the order HashLink returns them. Each entry keeps its hash, chain links, key and value
 //! in one `Slot`, so a chain step reads one cache line.
+//!
+//! Every slot is on two chains. The iteration chains (`cells`, `next`) have HashLink's cell counts
+//! and fix the order of `keys` and `values`. The lookup chains (`lcells`, `lnext`) have about one
+//! slot per cell, so `get`, `set` and `exists` walk one or two slots.
 
 use std::{mem, ptr};
 
 use crate::{hl, obj::hlp_hash_gen, ucs2::ucmp};
 
-/// One table entry. A free slot has a null key.
+/// One table entry. A free slot has a null key. Its size is a power of two, so a slot never
+/// straddles a cache line.
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct Slot {
     key: *mut hl::uchar,
     value: *mut hl::vdynamic,
     hash: u32,
-    /// Index of the next slot of the chain, or -1.
+    /// Index of the next slot of the iteration chain, or -1.
     next: i32,
+    /// Index of the next slot of the lookup chain, or -1.
+    lnext: i32,
 }
 
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(mem::size_of::<Slot>() == 32);
+
 /// The table header behind the opaque `hl_hb_map` pointer. `cells[hash % ncells]` is the first
-/// slot of a chain; a new slot goes in front of its chain.
+/// slot of an iteration chain and `lcells[lookup_cell(hash, lshift)]` the first slot of a lookup
+/// chain; a new slot goes in front of both.
 #[repr(C)]
 struct Map {
     cells: *mut i32,
     slots: *mut Slot,
+    lcells: *mut i32,
     lfree: hl::hl_free_list,
     ncells: i32,
     nentries: i32,
     maxentries: i32,
+    /// 32 minus the base-2 logarithm of the lookup cell count.
+    lshift: u32,
     /// Every value is an `Int` held in the slot's value word instead of a box. Only `set_i32`
     /// turns it on; a value that is not an `Int` turns it off.
     raw: bool,
@@ -222,9 +236,22 @@ unsafe fn hash_of(key: *mut hl::uchar) -> u32 {
     unsafe { hlp_hash_gen(key, false) as u32 }
 }
 
-/// The first slot of the chain `hash` belongs to, as -1 for an empty chain. `m` has slots.
+/// The first slot of the iteration chain `hash` belongs to, as -1 for an empty chain. `m` has slots.
 unsafe fn chain_head(m: *mut Map, hash: u32) -> *mut i32 {
     unsafe { (*m).cells.add((hash % (*m).ncells as u32) as usize) }
+}
+
+/// The lookup cell of `hash` in a table of `2^(32 - shift)` cells: the top bits of a
+/// multiplicative mix, so every bit of the hash takes part.
+#[inline(always)]
+fn lookup_cell(hash: u32, shift: u32) -> usize {
+    (hash.wrapping_mul(0x9E37_79B1) >> shift) as usize
+}
+
+/// The first slot of the lookup chain `hash` belongs to, as -1 for an empty chain. `m` has slots.
+#[inline(always)]
+unsafe fn lookup_head(m: *mut Map, hash: u32) -> *mut i32 {
+    unsafe { (*m).lcells.add(lookup_cell(hash, (*m).lshift)) }
 }
 
 #[inline]
@@ -323,14 +350,14 @@ unsafe fn set_word(m: *mut Map, key: *mut hl::uchar, value: *mut hl::vdynamic) {
 
         let hash = hash_of(key);
         if !(*m).slots.is_null() {
-            let mut c = *chain_head(m, hash);
+            let mut c = *lookup_head(m, hash);
             while c >= 0 {
                 let slot = (*m).slots.add(c as usize);
                 if (*slot).hash == hash && ucmp((*slot).key, key) == 0 {
                     store_value(m, slot, value);
                     return;
                 }
-                c = (*slot).next;
+                c = (*slot).lnext;
             }
         }
         insert_new(m, key, hash, value);
@@ -346,14 +373,17 @@ unsafe fn insert_new(m: *mut Map, key: *mut hl::uchar, hash: u32, value: *mut hl
             c = hl_freelist_get(&raw mut (*m).lfree);
         }
         let head = chain_head(m, hash);
+        let lhead = lookup_head(m, hash);
         let slot = (*m).slots.add(c as usize);
         *slot = Slot {
             key,
             value,
             hash,
             next: *head,
+            lnext: *lhead,
         };
         *head = c;
+        *lhead = c;
         crate::gc::write_barrier(&raw mut (*slot).key as usize);
         if !(*m).raw {
             crate::gc::write_barrier(&raw mut (*slot).value as usize);
@@ -391,8 +421,18 @@ unsafe fn resize(m: *mut Map) {
         (*m).slots = slots;
         (*m).maxentries = nentries;
 
+        // One lookup cell per slot, rounded up to a power of two. The lookup chains are relinked
+        // below, whichever way the iteration chains are kept.
+        let lcount = (nentries as usize).next_power_of_two().max(4);
+        let lcells = crate::rt::gc_alloc_noptr(lcount * mem::size_of::<i32>())
+            .unwrap_or_else(|| crate::rt::out_of_memory("a hash map"))
+            .as_ptr() as *mut i32;
+        ptr::write_bytes(lcells, 0xFF, lcount);
+        (*m).lcells = lcells;
+        (*m).lshift = 32 - lcount.trailing_zeros();
+
         if old.ncells == ncells && (nentries < MLIMIT || old.maxentries >= MLIMIT) {
-            // Same cells: the slots keep their indexes and chains.
+            // Same cells: the slots keep their indexes and iteration chains.
             ptr::copy_nonoverlapping(old.slots, slots, old.maxentries as usize);
             ptr::write_bytes(
                 slots.add(old.maxentries as usize),
@@ -408,6 +448,17 @@ unsafe fn resize(m: *mut Map) {
                 old.maxentries,
                 nentries - old.maxentries,
             );
+            // The iteration chains reach exactly the linked slots.
+            for i in 0..(*m).ncells {
+                let mut c = *(*m).cells.add(i as usize);
+                while c >= 0 {
+                    let slot = slots.add(c as usize);
+                    let lhead = lookup_head(m, (*slot).hash);
+                    (*slot).lnext = *lhead;
+                    *lhead = c;
+                    c = (*slot).next;
+                }
+            }
         } else {
             let cells = crate::rt::gc_alloc_noptr(ncells as usize * mem::size_of::<i32>())
                 .unwrap_or_else(|| crate::rt::out_of_memory("a hash map"))
@@ -455,14 +506,14 @@ unsafe fn find(m: *mut Map, key: *mut hl::uchar) -> *mut Slot {
             return ptr::null_mut();
         }
         let hash = hash_of(key);
-        let mut c = *chain_head(m, hash);
+        let mut c = *lookup_head(m, hash);
         while c >= 0 {
             let slot = (*m).slots.add(c as usize);
             if (*slot).hash == hash && ucmp((*slot).key, key) == 0 {
                 LAST_HIT.set([m as usize, key as usize, c as usize]);
                 return slot;
             }
-            c = (*slot).next;
+            c = (*slot).lnext;
         }
         ptr::null_mut()
     }
@@ -519,13 +570,13 @@ pub(super) unsafe fn exists(m: *mut hl::hl_hb_map, key: *mut hl::uchar) -> bool 
             return false;
         }
         let hash = hash_of(key);
-        let mut c = *chain_head(m, hash);
+        let mut c = *lookup_head(m, hash);
         while c >= 0 {
             let slot = (*m).slots.add(c as usize);
             if (*slot).hash == hash && ucmp((*slot).key, key) == 0 {
                 return true;
             }
-            c = (*slot).next;
+            c = (*slot).lnext;
         }
         false
     }
@@ -539,24 +590,31 @@ pub(super) unsafe fn remove(m: *mut hl::hl_hb_map, key: *mut hl::uchar) -> bool 
             return false;
         }
         let hash = hash_of(key);
-        // The link that points at `c`: a cell, or the `next` of the slot before it.
-        let mut link = chain_head(m, hash);
-        while *link >= 0 {
-            let c = *link;
+        // The link that points at `c`: a cell, or the `lnext` of the slot before it.
+        let mut llink = lookup_head(m, hash);
+        while *llink >= 0 {
+            let c = *llink;
             let slot = (*m).slots.add(c as usize);
             if (*slot).hash == hash && ucmp((*slot).key, key) == 0 {
+                *llink = (*slot).lnext;
+                // Every linked slot is on its iteration chain, so the walk finds it.
+                let mut link = chain_head(m, hash);
+                while *link != c {
+                    link = &raw mut (*(*m).slots.add(*link as usize)).next;
+                }
                 *link = (*slot).next;
                 *slot = Slot {
                     key: ptr::null_mut(),
                     value: ptr::null_mut(),
                     hash: 0,
                     next: -1,
+                    lnext: -1,
                 };
                 hl_freelist_add(&raw mut (*m).lfree, c);
                 (*m).nentries -= 1;
                 return true;
             }
-            link = &raw mut (*slot).next;
+            llink = &raw mut (*slot).lnext;
         }
         false
     }

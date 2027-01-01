@@ -210,6 +210,8 @@ mod tests {
     #[test]
     fn retiring_a_region_moves_its_totals_to_the_retired_ones() {
         on_isolated_region(|| {
+            // Retiring counts only once metering is on, and the first read turns it on.
+            own();
             for _ in 0..32 {
                 gc_alloc(16).unwrap();
             }

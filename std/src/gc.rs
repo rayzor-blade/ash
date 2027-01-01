@@ -4437,7 +4437,28 @@ impl ImmixAllocator {
     }
 
     pub fn new() -> Self {
-        Self::with_heap_size(heap_max_bytes())
+        let gc = Self::with_heap_size(heap_max_bytes());
+        gc.publish_hooks();
+        gc
+    }
+
+    /// Points the process-wide barrier, card and line-mark hooks at this heap, which
+    /// `check_fresh` and the write barrier read on the allocation and store fast paths
+    /// without the lock. Only the process heap publishes: a heap built for a test must
+    /// not redirect the barrier of every later store in the process.
+    fn publish_hooks(&self) {
+        let base = self.heap.memory.as_ptr() as usize;
+        LINE_MARKED_HOOK.store(self.blocks.as_ptr() as usize, Ordering::Relaxed);
+        BLOCK_COUNT_HOOK.store(self.blocks.len(), Ordering::Relaxed);
+        HEAP_BASE_HOOK.store(base, Ordering::Relaxed);
+        HEAP_LEN_HOOK.store(self.heap.memory.len, Ordering::Relaxed);
+        CARD_BIAS_HOOK.store(
+            (self.heap.cards.as_ptr() as usize).wrapping_sub(base >> CARD_SHIFT),
+            Ordering::Relaxed,
+        );
+        ash_gc_card_table[0].store(CARD_BIAS_HOOK.load(Ordering::Relaxed), Ordering::Relaxed);
+        ash_gc_card_table[1].store(base, Ordering::Relaxed);
+        ash_gc_card_table[2].store(self.heap.memory.len, Ordering::Relaxed);
     }
 
     fn with_heap_size(heap_size: usize) -> Self {
@@ -4499,8 +4520,6 @@ impl ImmixAllocator {
         // valid Block: `mark_bits` is [AtomicU64; N], whose "no line claimed"
         // is 0, and `has_span` likewise.
         let block_count = heap_size / BLOCK_SIZE;
-        // Published for `check_fresh`, which runs on the allocation fast path
-        // without the lock.
         let blocks: Vec<Block> = unsafe {
             let layout =
                 std::alloc::Layout::array::<Block>(block_count).expect("block table layout");
@@ -4510,18 +4529,6 @@ impl ImmixAllocator {
             }
             Vec::from_raw_parts(ptr, block_count, block_count)
         };
-        LINE_MARKED_HOOK.store(blocks.as_ptr() as usize, Ordering::Relaxed);
-        BLOCK_COUNT_HOOK.store(block_count, Ordering::Relaxed);
-        HEAP_BASE_HOOK.store(heap.memory.as_ptr() as usize, Ordering::Relaxed);
-        HEAP_LEN_HOOK.store(heap_size, Ordering::Relaxed);
-        CARD_BIAS_HOOK.store(
-            (heap.cards.as_ptr() as usize)
-                .wrapping_sub(heap.memory.as_ptr() as usize >> CARD_SHIFT),
-            Ordering::Relaxed,
-        );
-        ash_gc_card_table[0].store(CARD_BIAS_HOOK.load(Ordering::Relaxed), Ordering::Relaxed);
-        ash_gc_card_table[1].store(heap.memory.as_ptr() as usize, Ordering::Relaxed);
-        ash_gc_card_table[2].store(heap_size, Ordering::Relaxed);
 
         if gc_stats_enabled() {
             unsafe {
@@ -9824,5 +9831,25 @@ mod tests {
             0,
             "word zero belongs to the caller's finalizer field"
         );
+    }
+
+    /// The write barrier and the fresh-memory check read process-wide hooks; a heap built
+    /// for a test must leave them pointing at the process heap, or every later store in the
+    /// binary records its card against the wrong heap.
+    #[test]
+    fn a_heap_built_for_a_test_leaves_the_process_hooks_alone() {
+        let hooks = || {
+            [
+                HEAP_BASE_HOOK.load(Ordering::Relaxed),
+                HEAP_LEN_HOOK.load(Ordering::Relaxed),
+                CARD_BIAS_HOOK.load(Ordering::Relaxed),
+                LINE_MARKED_HOOK.load(Ordering::Relaxed),
+                BLOCK_COUNT_HOOK.load(Ordering::Relaxed),
+            ]
+        };
+        drop(gc_locked_init());
+        let before = hooks();
+        let _private = ImmixAllocator::with_heap_size(BLOCK_SIZE * 4);
+        assert_eq!(before, hooks());
     }
 }

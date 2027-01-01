@@ -3479,6 +3479,10 @@ impl HLInterpreter {
                     .unwrap_or(std::ptr::null_mut());
                 type FnPump = unsafe extern "C" fn();
                 loop {
+                    // Between frames the program is in no native, so a reload a host staged is
+                    // applied here; a frame compiled all the way through returns into no call of
+                    // the interpreter's own that would apply it.
+                    self.apply_pending_reload(native_resolver);
                     let mut args = Vec::new();
                     if let Some(v) = bound {
                         args.push(v);

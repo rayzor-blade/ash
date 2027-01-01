@@ -13,8 +13,30 @@ use std::time::{Duration, Instant};
 
 const PROGRAM: &str = "ASH_VM_TEST_PROGRAM";
 
+/// Set for a child that plays the host of an app: it watches the file itself and stages the
+/// reload, and the program never calls `hl.Api.checkReload()`.
+const HOST: &str = "ASH_VM_TEST_HOST";
+
+/// Stage the reload the way an app's host does when the program's file changes.
+fn play_host(program: PathBuf) {
+    let modified = move || std::fs::metadata(&program).and_then(|m| m.modified()).ok();
+    let first = modified();
+    std::thread::spawn(move || {
+        while modified() == first {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        match ash_core::reload::stage_reload() {
+            Ok(diff) => eprintln!("[host] staged, changes: {}", diff.has_changes()),
+            Err(why) => eprintln!("[host] refused: {why}"),
+        }
+    });
+}
+
 fn main() {
     if let Some(program) = std::env::var_os(PROGRAM) {
+        if std::env::var_os(HOST).is_some() {
+            play_host(PathBuf::from(&program));
+        }
         let status = match ash_vm::run(Path::new(&program)) {
             Ok(()) => 0,
             Err(e) => {
@@ -32,6 +54,8 @@ fn main() {
     println!("test a_class_added_reloads ... ok");
     a_change_that_cannot_load_is_refused();
     println!("test a_change_that_cannot_load_is_refused ... ok");
+    a_reload_staged_by_the_host_reaches_a_compiled_loop();
+    println!("test a_reload_staged_by_the_host_reaches_a_compiled_loop ... ok");
 }
 
 fn fixture(family: &str, version: &str) -> PathBuf {
@@ -45,13 +69,27 @@ fn fixture(family: &str, version: &str) -> PathBuf {
 /// lines it printed after that, with its stderr. With `refused`, stop at the
 /// refusal.
 fn reload(family: &str, from: &str, to: &str, refused: bool) -> (Vec<String>, String) {
+    reload_as(family, from, to, refused, false)
+}
+
+/// `reload`, with the child playing the host that stages the reload when `host` is set.
+fn reload_as(
+    family: &str,
+    from: &str,
+    to: &str,
+    refused: bool,
+    host: bool,
+) -> (Vec<String>, String) {
     let dir = tempfile::tempdir().unwrap();
     let program = dir.path().join("main.hl");
     std::fs::copy(fixture(family, from), &program).unwrap();
     let stderr_path = dir.path().join("stderr");
-    let mut child = Command::new(std::env::current_exe().unwrap())
-        .env(PROGRAM, &program)
-        .env("ROUNDS", "1")
+    let mut command = Command::new(std::env::current_exe().unwrap());
+    command.env(PROGRAM, &program).env("ROUNDS", "1");
+    if host {
+        command.env(HOST, "1");
+    }
+    let mut child = command
         .stdout(Stdio::piped())
         .stderr(std::fs::File::create(&stderr_path).unwrap())
         .spawn()
@@ -66,7 +104,8 @@ fn reload(family: &str, from: &str, to: &str, refused: bool) -> (Vec<String>, St
             }
         }
     });
-    let deadline = Instant::now() + Duration::from_secs(120);
+    // A program that never ends on its own is a reload that was not applied.
+    let deadline = Instant::now() + Duration::from_secs(if host { 40 } else { 120 });
     loop {
         match lines.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
             Ok(line) if line == "ready" => break,
@@ -142,4 +181,12 @@ fn a_change_that_cannot_load_is_refused() {
     // `v3` declares a static variable ahead of a bound function.
     let (_, stderr) = reload("statics", "v1", "v3", true);
     assert!(stderr.contains("[hot-reload] reload refused:"), "{stderr}");
+}
+
+fn a_reload_staged_by_the_host_reaches_a_compiled_loop() {
+    // The frame of `v1` prints nothing and calls nothing once it is compiled, so no call of
+    // the interpreter returns for the reload to be applied at. `v2` says `reloaded` and ends.
+    let (printed, stderr) = reload_as("loop", "v1", "v2", false, true);
+    assert_eq!(printed, ["reloaded", "done"], "{stderr}");
+    assert!(stderr.contains("[hot-reload] reloaded"), "{stderr}");
 }

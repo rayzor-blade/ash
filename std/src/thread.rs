@@ -1458,6 +1458,7 @@ mod foreign_thread_tests {
     /// allocated" inside the consumer.
     #[test]
     fn foreign_threads_exclude_each_other_on_a_mutex() {
+        let _mutator = crate::test_support::Mutator::enter();
         unsafe {
             crate::rt::mark_main_thread();
             let m = super::hlp_mutex_alloc(false);
@@ -1515,6 +1516,7 @@ mod foreign_thread_tests {
     /// is the only thing keeping the queue length and the drain loop agreed.
     #[test]
     fn a_blocking_acquire_on_a_foreign_thread_waits_for_its_permit() {
+        let _mutator = crate::test_support::Mutator::enter();
         unsafe {
             crate::rt::mark_main_thread();
             let sem = super::hlp_semaphore_alloc(0);
@@ -1543,6 +1545,7 @@ mod foreign_thread_tests {
     /// Every permit a producer releases is taken exactly once.
     #[test]
     fn semaphore_permits_are_conserved_across_foreign_threads() {
+        let _mutator = crate::test_support::Mutator::enter();
         unsafe {
             let sem = super::hlp_semaphore_alloc(0);
             let addr = sem as usize;
@@ -1597,6 +1600,7 @@ mod foreign_thread_tests {
         // only the mutex protects.
         static HEAD: AtomicUsize = AtomicUsize::new(0);
 
+        let _mutator = crate::test_support::Mutator::enter();
         unsafe {
             crate::rt::mark_main_thread();
             let m = super::hlp_mutex_alloc(false);
@@ -1724,6 +1728,7 @@ mod datachannel_queue_tests {
         const PER: usize = 400;
         const TOTAL: usize = PRODUCERS * PER;
 
+        let _mutator = crate::test_support::Mutator::enter();
         unsafe {
             crate::rt::mark_main_thread();
             let m = super::hlp_mutex_alloc(false);

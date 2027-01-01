@@ -70,5 +70,7 @@ pub mod debugger;
 pub(crate) mod sort;
 #[cfg(unix)]
 pub(crate) mod stall;
+#[cfg(test)]
+pub(crate) mod test_support;
 pub(crate) mod ucs2;
 pub(crate) mod unicase;

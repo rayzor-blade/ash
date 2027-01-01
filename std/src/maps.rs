@@ -742,37 +742,7 @@ mod hi64_tests {
     use super::*;
     use crate::hl::{varray, vdynamic};
 
-    /// Every `#[test]` runs on its own harness thread and every prim below
-    /// allocates from the process-wide collector. A thread the collector has
-    /// not been told about is left out of the conservative stack scan, so a
-    /// collection forced by another test -- `gc::tests` forces one -- would
-    /// find no root for the map header, its slot array, or the boxed values,
-    /// and could hand their block back to the free list underneath us.
-    ///
-    /// Registration uses the platform's real stack boundary rather than
-    /// `hlp_gc_set_stack_top`'s `&local + 8`: the latter only covers frames
-    /// below that local, and which locals the optimiser places above it is not
-    /// ours to predict. Unregistering from `Drop` is the part that matters on
-    /// the failure path -- a panicking assertion must not leave a phantom
-    /// mutator behind for the next `stop_mutator_world` to wait on.
-    pub(super) struct Mutator;
-
-    impl Mutator {
-        pub(super) fn enter() -> Mutator {
-            // Must precede registration: a registered thread allocates through
-            // the TLAB, whose refill takes `gc_locked()` and expects the
-            // singleton to already exist.
-            unsafe { crate::gc::hlp_gc_init() };
-            crate::rt::gc_register_current_os_thread();
-            Mutator
-        }
-    }
-
-    impl Drop for Mutator {
-        fn drop(&mut self) {
-            crate::rt::gc_unregister_current_os_thread();
-        }
-    }
+    pub(super) use crate::test_support::Mutator;
 
     /// Box an i64 the way the runtime does. Fabricating a pointer instead
     /// would put a non-heap word in a GC-visible slot, which is a crash rather

@@ -60,7 +60,7 @@ cc = "1"
 # holds one krio, and Cargo treats a differently spelled URL as a second
 # source.
 git = "https://github.com/darmie/krio.git"
-rev = "286f5e0710e20772179fc2ca96f6fda8d13e3a70"
+rev = "ecf740f8de98965d3c0f238b4d22636318821836"
 
 # The wasm side of the runtime, linked in rather than imported: see that
 # crate's docs for why only fiber suspension crosses the module boundary.

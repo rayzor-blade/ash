@@ -121,6 +121,25 @@ unsafe fn run(seed: u64, universe: usize, ops: usize, check_every: usize) {
     }
 }
 
+/// A collection at every allocation, in a process of its own: a resize must keep each array
+/// it has just stored reachable through the header, and the other tests' heaps must not be
+/// able to hide a missing barrier. Quarantine never reuses a block, so it is dropped for the
+/// child: with a collection per allocation it would exhaust the heap.
+#[test]
+fn a_collection_at_every_allocation_leaves_both_tables_in_agreement() {
+    let status = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "maps::bytes_diff_tests::a_small_key_set_with_removals_agrees_with_the_old_layout",
+            "--test-threads=1",
+        ])
+        .env("ASH_GC_STRESS", "1")
+        .env_remove("ASH_GC_QUARANTINE")
+        .status()
+        .expect("re-run the test binary");
+    assert!(status.success(), "child test process failed: {status}");
+}
+
 #[test]
 fn inserting_keys_one_by_one_lists_them_in_the_old_order_at_every_size() {
     let _gc = Mutator::enter();

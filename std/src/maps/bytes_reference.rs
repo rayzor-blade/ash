@@ -269,9 +269,11 @@ unsafe fn hl_hb_resize(m: *mut hl::hl_hb_map) {
             crate::rt::gc_alloc_noptr(nentries as usize * mem::size_of::<hl::hl_hb_entry>())
                 .unwrap_or_else(|| crate::rt::out_of_memory("a hash map"))
                 .as_ptr() as *mut hl::hl_hb_entry;
+        crate::gc::write_barrier(&raw mut (*m).entries as usize);
         (*m).values = crate::rt::gc_alloc(nentries as usize * mem::size_of::<hl::hl_hb_value>())
             .unwrap_or_else(|| crate::rt::out_of_memory("a hash map"))
             .as_ptr() as *mut hl::hl_hb_value;
+        crate::gc::write_barrier(&raw mut (*m).values as usize);
         (*m).maxentries = nentries;
 
         if old.ncells == ncells && (nentries < _MLIMIT || old.maxentries >= _MLIMIT) {
@@ -279,6 +281,7 @@ unsafe fn hl_hb_resize(m: *mut hl::hl_hb_map) {
             (*m).nexts = crate::rt::gc_alloc_noptr(nentries as usize * ksize)
                 .unwrap_or_else(|| crate::rt::out_of_memory("a hash map"))
                 .as_ptr() as *mut c_void;
+            crate::gc::write_barrier(&raw mut (*m).nexts as usize);
             ptr::copy_nonoverlapping(old.entries, (*m).entries, old.maxentries as usize);
             ptr::copy_nonoverlapping(old.values, (*m).values, old.maxentries as usize);
             ptr::copy_nonoverlapping(old.nexts, (*m).nexts, old.maxentries as usize * ksize);
@@ -297,6 +300,7 @@ unsafe fn hl_hb_resize(m: *mut hl::hl_hb_map) {
             (*m).cells = crate::rt::gc_alloc_noptr((ncells + nentries) as usize * ksize)
                 .unwrap_or_else(|| crate::rt::out_of_memory("a hash map"))
                 .as_ptr() as *mut c_void;
+            crate::gc::write_barrier(&raw mut (*m).cells as usize);
             (*m).nexts = (*m).cells.add(ncells as usize * ksize);
             (*m).ncells = ncells;
             (*m).nentries = 0;

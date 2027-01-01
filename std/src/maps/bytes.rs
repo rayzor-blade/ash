@@ -418,7 +418,10 @@ unsafe fn resize(m: *mut Map) {
         let slots = crate::rt::gc_alloc(nentries as usize * mem::size_of::<Slot>())
             .unwrap_or_else(|| crate::rt::out_of_memory("a hash map"))
             .as_ptr() as *mut Slot;
+        // Each array is barriered as it is stored: the next allocation can collect, and an old
+        // header is rescanned only through its dirty cards.
         (*m).slots = slots;
+        crate::gc::write_barrier(&raw mut (*m).slots as usize);
         (*m).maxentries = nentries;
 
         // One lookup cell per slot, rounded up to a power of two. The lookup chains are relinked
@@ -429,6 +432,7 @@ unsafe fn resize(m: *mut Map) {
             .as_ptr() as *mut i32;
         ptr::write_bytes(lcells, 0xFF, lcount);
         (*m).lcells = lcells;
+        crate::gc::write_barrier(&raw mut (*m).lcells as usize);
         (*m).lshift = 32 - lcount.trailing_zeros();
 
         if old.ncells == ncells && (nentries < MLIMIT || old.maxentries >= MLIMIT) {
@@ -465,6 +469,7 @@ unsafe fn resize(m: *mut Map) {
                 .as_ptr() as *mut i32;
             ptr::write_bytes(cells, 0xFF, ncells as usize);
             (*m).cells = cells;
+            crate::gc::write_barrier(&raw mut (*m).cells as usize);
             (*m).ncells = ncells;
             (*m).nentries = 0;
             ptr::write_bytes(slots, 0, nentries as usize);
@@ -481,7 +486,6 @@ unsafe fn resize(m: *mut Map) {
                 }
             }
         }
-        crate::gc::write_barrier_range(m as usize, mem::size_of::<Map>());
         if env_flag!("ASH_MAP_RESIZE_TRACE") {
             eprintln!(
                 "[hb-resize] map={:#x} maxentries {}->{} ncells {}->{} slots={:#x}+{:#x} cells={:#x}",

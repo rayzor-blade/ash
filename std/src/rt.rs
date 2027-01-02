@@ -753,6 +753,36 @@ mod tests {
         assert!(!unsafe { hlp_rt_install(&table) });
     }
 
+    /// A host that supplies the heap has no use for ash's card mode, so hearing of a native
+    /// library without the barrier must not reserve a second heap beside the host's. The
+    /// table is process-global, so the test re-runs itself with only this test selected.
+    #[test]
+    fn a_native_library_without_the_barrier_creates_no_heap_under_a_host() {
+        if std::env::var_os(CHILD_ENV).is_none() {
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "rt::tests::a_native_library_without_the_barrier_creates_no_heap_under_a_host",
+                    "--test-threads=1",
+                ])
+                .env(CHILD_ENV, "1")
+                .status()
+                .expect("re-run the test binary");
+            assert!(status.success(), "child test process failed: {status}");
+            return;
+        }
+
+        let mut table = RuntimeVTable::new();
+        table.gc_safepoint = Some(counting_safepoint);
+        assert!(unsafe { hlp_rt_install(&table) });
+        assert!(!crate::gc::heap_exists());
+        unsafe { crate::gc::hlp_gc_native_library_loaded(b"lib".as_ptr(), 3, false) };
+        assert!(
+            !crate::gc::heap_exists(),
+            "the host owns the heap, but ash reserved its own"
+        );
+    }
+
     #[test]
     fn a_table_from_another_version_or_size_is_refused() {
         let mut table = RuntimeVTable::new();

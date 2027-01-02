@@ -2826,13 +2826,21 @@ fn cards_enabled() -> bool {
 /// Haxe objects without the write barrier, so the collector leaves card
 /// mode: the next collection is a major, and page protection tracks writes
 /// after it.
+///
+/// A host runtime that supplies the heap has no card barrier to protect, and
+/// `gc_locked_init` below would reserve ash's own heap beside it, so nothing
+/// happens under one.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hlp_gc_native_library_loaded(
     name: *const u8,
     len: usize,
     barrier_aware: bool,
 ) {
-    if barrier_aware || cards_forced() || UNBARRIERED_NATIVE.swap(true, Ordering::Relaxed) {
+    if barrier_aware
+        || cards_forced()
+        || crate::rt::hlp_rt_installed()
+        || UNBARRIERED_NATIVE.swap(true, Ordering::Relaxed)
+    {
         return;
     }
     let mut gc = gc_locked_init();

@@ -177,12 +177,10 @@ mod tests {
     fn the_program_runs_between_turns_and_ends_with_its_status() {
         // A fiber's stack is registered with the collector, so it has to exist
         // and know where this thread's stack begins. Every test thread has its
-        // own scheduler, so this one has the thread to itself.
-        let anchor = 0u8;
-        unsafe {
-            crate::rt::gc_init();
-            crate::rt::gc_set_stack_top(&anchor as *const u8 as usize);
-        }
+        // own scheduler, so this one has the thread to itself. The guard
+        // unregisters the thread when the test ends: a record left for a finished
+        // thread is one every later collection waits on until its deadline.
+        let _mutator = crate::test_support::Mutator::enter();
         let status = unsafe { hlp_host_run_program(Some(run_turns), Some(set_yield), waits_twice) };
         assert_eq!(status, 7);
         // Each wait ends a turn, and the third turn finishes the program.

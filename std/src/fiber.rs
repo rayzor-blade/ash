@@ -2054,6 +2054,9 @@ mod host_wait_tests {
         unsafe extern "C" fn release(lock: *mut c_void) {
             unsafe { crate::thread::hlp_lock_release(lock) };
         }
+        // The lock is a collector object reached only from this thread's locals, and the
+        // watch hands it to whichever thread polls next.
+        let _mutator = crate::test_support::Mutator::enter();
         unsafe {
             let lock = crate::thread::hlp_lock_create();
             ash_host_watch(WORD.as_ptr(), release, lock);

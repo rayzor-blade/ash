@@ -1492,7 +1492,7 @@ mod foreign_thread_tests {
                 }));
             }
             for h in handles {
-                h.join().unwrap();
+                crate::test_support::blocking(|| h.join().unwrap());
             }
             super::hlp_mutex_free(m);
 
@@ -1531,11 +1531,13 @@ mod foreign_thread_tests {
             });
 
             // No permit has been released, so nothing may get through.
-            std::thread::sleep(std::time::Duration::from_millis(150));
+            crate::test_support::blocking(|| {
+                std::thread::sleep(std::time::Duration::from_millis(150))
+            });
             let early = acquired.load(Ordering::Acquire);
 
             super::hlp_semaphore_release(sem);
-            waiter.join().unwrap();
+            crate::test_support::blocking(|| waiter.join().unwrap());
             super::hlp_semaphore_free(sem);
 
             assert_eq!(early, 0, "acquire returned before any permit was released");
@@ -1561,7 +1563,7 @@ mod foreign_thread_tests {
                 }));
             }
             for h in handles {
-                h.join().unwrap();
+                crate::test_support::blocking(|| h.join().unwrap());
             }
 
             let mut taken = 0usize;
@@ -1632,6 +1634,7 @@ mod foreign_thread_tests {
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
             while drained < PRODUCERS * PER && std::time::Instant::now() < deadline {
                 if !super::hlp_semaphore_try_acquire(sem, std::ptr::null_mut()) {
+                    crate::rt::gc_safepoint();
                     std::thread::yield_now();
                     continue;
                 }
@@ -1654,7 +1657,7 @@ mod foreign_thread_tests {
             }
 
             for h in handles {
-                h.join().unwrap();
+                crate::test_support::blocking(|| h.join().unwrap());
             }
             super::hlp_semaphore_free(sem);
             super::hlp_mutex_free(m);
@@ -1813,11 +1816,12 @@ mod datachannel_queue_tests {
                     q.lock().unwrap().end = std::ptr::null_mut();
                     super::hlp_mutex_release(m);
                 }
+                crate::rt::gc_safepoint();
                 std::thread::yield_now();
             }
 
             for h in handles {
-                h.join().unwrap();
+                crate::test_support::blocking(|| h.join().unwrap());
             }
             super::hlp_semaphore_free(sem);
             super::hlp_mutex_free(m);

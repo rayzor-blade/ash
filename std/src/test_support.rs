@@ -31,3 +31,13 @@ impl Drop for Mutator {
         crate::rt::gc_unregister_current_os_thread();
     }
 }
+
+/// Runs `f` with the current thread marked as blocking in native code. A registered thread
+/// that sleeps or joins without saying so is one every collection waits for, up to its
+/// deadline, so a test's waits go through here.
+pub(crate) fn blocking<T>(f: impl FnOnce() -> T) -> T {
+    crate::rt::gc_set_blocking(true);
+    let out = f();
+    crate::rt::gc_set_blocking(false);
+    out
+}
